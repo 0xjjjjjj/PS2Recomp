@@ -1545,6 +1545,18 @@ namespace
             const uint8_t *payload = getConstMemPtr(rdram, madr);
             if (payload) gsDumpTransfer(2, payload, qwc * 16);
         }
+        if (channelBase == 0x1000a000u && ps2_syscalls::isMainThread())
+        {
+            static thread_local uint32_t gifYieldCounter = 0;
+            if ((++gifYieldCounter & 0x1F) == 0)
+            {
+                auto &mtx = ps2_syscalls::getGuestExecMutex();
+                mtx.unlock();
+                ps2_syscalls::pollVBlank(rdram, runtime);
+                std::this_thread::yield();
+                mtx.lock();
+            }
+        }
         {
             std::lock_guard<std::mutex> lock(g_dmaStubMutex);
             g_dmaPendingPolls[channelBase] = 1;
