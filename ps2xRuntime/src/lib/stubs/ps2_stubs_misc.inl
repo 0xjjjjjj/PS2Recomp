@@ -1389,15 +1389,32 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
 
-    // struct padButtonStatus (32 bytes): neutral state, no buttons pressed.
     std::memset(data, 0, 32);
-    data[1] = 0x73; // analog/dualshock mode marker
-    data[2] = 0xFF; // btns low (active-low)
-    data[3] = 0xFF; // btns high
-    data[4] = 0x80; // rjoy_h
-    data[5] = 0x80; // rjoy_v
-    data[6] = 0x80; // ljoy_h
-    data[7] = 0x80; // ljoy_v
+    data[1] = 0x73;
+    data[2] = 0xFF;
+    data[3] = 0xFF;
+    data[4] = 0x80;
+    data[5] = 0x80;
+    data[6] = 0x80;
+    data[7] = 0x80;
+
+    static const char *mashMode = std::getenv("HALOGEN_PAD_MASH");
+    if (mashMode && mashMode[0] && mashMode[0] != '0')
+    {
+        static uint32_t frameN = 0;
+        ++frameN;
+        const uint32_t phase = (frameN / 15) % 4;
+        if (phase == 0) { data[3] &= ~0x40; }
+        else if (phase == 2) { data[2] &= ~0x08; }
+        static uint32_t logN = 0;
+        ++logN;
+        if (logN <= 5 || (logN % 300) == 0)
+        {
+            std::cerr << "[padMash] call#" << logN << " frame=" << frameN << " phase=" << phase
+                      << " btnsLow=0x" << std::hex << (int)data[2]
+                      << " btnsHigh=0x" << (int)data[3] << std::dec << std::endl;
+        }
+    }
 
     setReturnS32(ctx, 1);
 }
