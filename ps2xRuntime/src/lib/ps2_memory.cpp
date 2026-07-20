@@ -600,9 +600,26 @@ void PS2Memory::write128(uint32_t address, __m128i value)
     }
 }
 
+uint8_t g_gsPrivRegState[8192] = {};
+std::atomic<bool> g_gsPrivRegDirty{false};
+
 bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
 {
     m_ioRegisters[address] = value;
+
+    if (address >= 0x12000000u && address < 0x12002000u)
+    {
+        uint32_t off = address - 0x12000000u;
+        if (off + 4u <= 8192u)
+        {
+            std::memcpy(&g_gsPrivRegState[off], &value, 4);
+            g_gsPrivRegDirty.store(true, std::memory_order_relaxed);
+        }
+        static std::atomic<int> privLog{0};
+        int n = ++privLog;
+        if (n <= 20)
+            std::cerr << "[privReg] write @0x" << std::hex << address << " = 0x" << value << std::dec << std::endl;
+    }
 
     if (address >= 0x10008000 && address < 0x1000F000)
     {

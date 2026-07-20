@@ -18,6 +18,10 @@
 #include <filesystem>
 #include <mutex>
 #include <thread>
+#include <atomic>
+
+extern uint8_t g_gsPrivRegState[8192];
+extern std::atomic<bool> g_gsPrivRegDirty;
 
 #include "stubs/helpers/ps2_stubs_helpers.inl"
 

@@ -1372,10 +1372,39 @@ namespace
         std::fwrite(data, 1, sizeBytes, g_gsDumpFile);
     }
 
-    void halogenGsDumpVSync()
+    void halogenGsDumpVSync(PS2Runtime *runtime = nullptr)
     {
         if (!g_gsDumpFile) return;
         std::lock_guard<std::mutex> lk(g_gsDumpMutex);
+        if (runtime)
+        {
+            const auto &gs = runtime->memory().gs();
+            uint8_t buf[8192] = {};
+            auto put_lo = [&](int idx, uint64_t v) { std::memcpy(&buf[idx * 16], &v, 8); };
+            auto put_hi = [&](int idx, uint64_t v) { std::memcpy(&buf[4096 + idx * 16], &v, 8); };
+            put_lo(0, gs.pmode);
+            put_lo(1, gs.smode1);
+            put_lo(2, gs.smode2);
+            put_lo(3, gs.srfsh);
+            put_lo(4, gs.synch1);
+            put_lo(5, gs.synch2);
+            put_lo(6, gs.syncv);
+            put_lo(7, gs.dispfb1);
+            put_lo(8, gs.display1);
+            put_lo(9, gs.dispfb2);
+            put_lo(10, gs.display2);
+            put_lo(11, gs.extbuf);
+            put_lo(12, gs.extdata);
+            put_lo(13, gs.extwrite);
+            put_lo(14, gs.bgcolor);
+            put_hi(0, gs.csr);
+            put_hi(1, gs.imr);
+            put_hi(7, gs.busdir);
+            put_hi(15, gs.siglblid);
+            uint8_t privTyp = 3;
+            std::fwrite(&privTyp, 1, 1, g_gsDumpFile);
+            std::fwrite(buf, 1, 8192, g_gsDumpFile);
+        }
         uint8_t typ = 1, field = 0;
         std::fwrite(&typ, 1, 1, g_gsDumpFile);
         std::fwrite(&field, 1, 1, g_gsDumpFile);
