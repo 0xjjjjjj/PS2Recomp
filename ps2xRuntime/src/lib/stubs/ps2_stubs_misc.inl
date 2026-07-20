@@ -1412,7 +1412,9 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         else
         {
             if (phase == 0) { data[3] &= ~0x40; }
+            else if (phase == 1) { data[2] &= ~0x40; }
             else if (phase == 2) { data[2] &= ~0x08; }
+            else if (phase == 3) { data[2] &= ~0x10; }
         }
         static uint32_t logN = 0;
         ++logN;
