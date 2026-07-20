@@ -1401,16 +1401,25 @@ void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     static const char *mashMode = std::getenv("HALOGEN_PAD_MASH");
     if (mashMode && mashMode[0] && mashMode[0] != '0')
     {
+        const bool debugMenu = (mashMode[0] == 'd' || mashMode[0] == 'D');
         static uint32_t frameN = 0;
         ++frameN;
         const uint32_t phase = (frameN / 15) % 4;
-        if (phase == 0) { data[3] &= ~0x40; }
-        else if (phase == 2) { data[2] &= ~0x08; }
+        if (debugMenu)
+        {
+            if (phase == 0) { data[2] &= ~0x08; data[3] &= ~0x03; }
+        }
+        else
+        {
+            if (phase == 0) { data[3] &= ~0x40; }
+            else if (phase == 2) { data[2] &= ~0x08; }
+        }
         static uint32_t logN = 0;
         ++logN;
         if (logN <= 5 || (logN % 300) == 0)
         {
             std::cerr << "[padMash] call#" << logN << " frame=" << frameN << " phase=" << phase
+                      << " mode=" << (debugMenu ? "debug" : "menu")
                       << " btnsLow=0x" << std::hex << (int)data[2]
                       << " btnsHigh=0x" << (int)data[3] << std::dec << std::endl;
         }
