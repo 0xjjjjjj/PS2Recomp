@@ -307,6 +307,7 @@ void sceGsSyncPath(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ps2_syscalls::pollVBlank(rdram, runtime);
         std::this_thread::yield();
         mtx.lock();
+        halogenGsDumpVSync();
     }
     setReturnS32(ctx, 0);
 }

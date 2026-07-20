@@ -1320,6 +1320,68 @@ namespace
     uint32_t g_dmaStubLogCount = 0;
     constexpr uint32_t kMaxDmaStubLogs = 64;
 
+    static FILE *g_gsDumpFile = nullptr;
+    static std::mutex g_gsDumpMutex;
+    static bool g_gsDumpInited = false;
+
+    static void gsDumpMaybeInit()
+    {
+        if (g_gsDumpInited) return;
+        g_gsDumpInited = true;
+        const char *path = std::getenv("HALOGEN_GS_DUMP");
+        if (!path || !path[0]) return;
+        g_gsDumpFile = std::fopen(path, "wb");
+        if (!g_gsDumpFile)
+        {
+            std::cerr << "[gsDump] failed to open " << path << std::endl;
+            return;
+        }
+        std::cerr << "[gsDump] writing to " << path << std::endl;
+        const char *serial = "SLUS-20565";
+        uint32_t serialSize = static_cast<uint32_t>(std::strlen(serial));
+        uint32_t width = 512, height = 448;
+        uint32_t screenshotSize = width * height * 4;
+        uint32_t serialOffset = 36;
+        uint32_t screenshotOffset = serialOffset + serialSize;
+        uint32_t stateSize = 128;
+        uint32_t crc = 0x12345678u;
+        uint32_t version = 9;
+        uint32_t headerStructSize = 36;
+        uint32_t headerSize = headerStructSize + serialSize + screenshotSize;
+        uint32_t magic = 0xFFFFFFFFu;
+        std::fwrite(&magic, 4, 1, g_gsDumpFile);
+        std::fwrite(&headerSize, 4, 1, g_gsDumpFile);
+        uint32_t hdr[9] = {version, stateSize, serialOffset, serialSize, crc, width, height, screenshotOffset, screenshotSize};
+        std::fwrite(hdr, 4, 9, g_gsDumpFile);
+        std::fwrite(serial, 1, serialSize, g_gsDumpFile);
+        std::vector<uint8_t> zeros(std::max(screenshotSize, std::max(stateSize, 8192u)), 0);
+        std::fwrite(zeros.data(), 1, screenshotSize, g_gsDumpFile);
+        std::fwrite(zeros.data(), 1, stateSize, g_gsDumpFile);
+        std::fwrite(zeros.data(), 1, 8192, g_gsDumpFile);
+        std::fflush(g_gsDumpFile);
+    }
+
+    static void gsDumpTransfer(uint8_t path, const uint8_t *data, uint32_t sizeBytes)
+    {
+        if (!g_gsDumpFile) return;
+        std::lock_guard<std::mutex> lk(g_gsDumpMutex);
+        uint8_t typ = 0;
+        std::fwrite(&typ, 1, 1, g_gsDumpFile);
+        std::fwrite(&path, 1, 1, g_gsDumpFile);
+        std::fwrite(&sizeBytes, 4, 1, g_gsDumpFile);
+        std::fwrite(data, 1, sizeBytes, g_gsDumpFile);
+    }
+
+    void halogenGsDumpVSync()
+    {
+        if (!g_gsDumpFile) return;
+        std::lock_guard<std::mutex> lk(g_gsDumpMutex);
+        uint8_t typ = 1, field = 0;
+        std::fwrite(&typ, 1, 1, g_gsDumpFile);
+        std::fwrite(&field, 1, 1, g_gsDumpFile);
+        std::fflush(g_gsDumpFile);
+    }
+
     bool isKnownDmaChannelBase(uint32_t value)
     {
         return std::find(kDmaChannelBases.begin(), kDmaChannelBases.end(), value) != kDmaChannelBases.end();
@@ -1477,6 +1539,12 @@ namespace
         // CHCR doesn't spin forever.  On real PS2, hardware clears STR on completion.
         mem.writeIORegister(channelBase + 0x00u, chcr & ~0x100u);
 
+        gsDumpMaybeInit();
+        if (channelBase == 0x1000a000u && qwc > 0)
+        {
+            const uint8_t *payload = getConstMemPtr(rdram, madr);
+            if (payload) gsDumpTransfer(2, payload, qwc * 16);
+        }
         {
             std::lock_guard<std::mutex> lock(g_dmaStubMutex);
             g_dmaPendingPolls[channelBase] = 1;
