@@ -119,6 +119,21 @@ void sceCdRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void sceCdSync(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // On real PS2, sceCdSync blocks until the CD drive completes the
+    // current command.  In our recompiled runtime CD operations complete
+    // instantly, but this stub is called every frame from cdProcess inside
+    // the main rendering loop.  We use it as a cooperative scheduling
+    // point: yield the guest-exec mutex so worker threads (e.g. the
+    // world-loader thread started by startNewWorld) can make progress,
+    // and drain pending VBlank ticks.
+    if (ps2_syscalls::isMainThread())
+    {
+        auto &mtx = ps2_syscalls::getGuestExecMutex();
+        mtx.unlock();
+        ps2_syscalls::pollVBlank(rdram, runtime);
+        std::this_thread::yield();
+        mtx.lock();
+    }
     setReturnS32(ctx, 0); // 0 = completed/not busy
 }
 

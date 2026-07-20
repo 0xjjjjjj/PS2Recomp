@@ -346,6 +346,14 @@ void WaitSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                               << " count=" << sema->count
                               << " pending=" << g_vblank_pending.load() << std::endl;
                 }
+                // Detect long stalls: log every 5 seconds
+                if (loopIter == 5000)
+                {
+                    std::cerr << "[WaitSema:main] STALL sema=" << sid
+                              << " pc=0x" << std::hex << ctx->pc << std::dec
+                              << " iter=" << loopIter
+                              << " pending=" << g_vblank_pending.load() << std::endl;
+                }
 
                 // Brief sleep — no mutex contention since workers are
                 // blocked on CVs, not competing for the mutex.
@@ -636,6 +644,14 @@ void WaitEventFlag(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             tInfo->waitType = TSW_EVENT;
             tInfo->waitId = eid;
             tInfo->forceRelease = false;
+        }
+
+        if (isMainThread())
+        {
+            std::cerr << "[WaitEventFlag] MAIN THREAD blocking on eid=" << eid
+                      << " waitBits=0x" << std::hex << waitBits
+                      << " mode=0x" << mode
+                      << " currBits=0x" << info->bits << std::dec << std::endl;
         }
 
         info->waiters++;

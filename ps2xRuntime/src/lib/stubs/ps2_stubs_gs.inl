@@ -299,13 +299,30 @@ void sceGsSwapDBuffDc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void sceGsSyncPath(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     // On real PS2, this blocks until the GIF/VIF/VU DMA paths are idle.
-    // DMA completes instantly in headless mode — just return success.
-    // VBlank is polled at WaitSema and between dispatch loop iterations.
+    // Cooperative yield: drain VBlank and let worker threads run.
+    if (ps2_syscalls::isMainThread())
+    {
+        auto &mtx = ps2_syscalls::getGuestExecMutex();
+        mtx.unlock();
+        ps2_syscalls::pollVBlank(rdram, runtime);
+        std::this_thread::yield();
+        mtx.lock();
+    }
     setReturnS32(ctx, 0);
 }
 
 void sceGsSyncV(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    // On real PS2, this blocks until the next VBlank interrupt.
+    // Cooperative yield: drain VBlank and let worker threads run.
+    if (ps2_syscalls::isMainThread())
+    {
+        auto &mtx = ps2_syscalls::getGuestExecMutex();
+        mtx.unlock();
+        ps2_syscalls::pollVBlank(rdram, runtime);
+        std::this_thread::yield();
+        mtx.lock();
+    }
     setReturnS32(ctx, 0);
 }
 

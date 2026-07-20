@@ -16,6 +16,7 @@ uint64_t g_dmacWatchVal = 0;
 #include <fstream>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <thread>
 #include <condition_variable>
 #include <atomic>
@@ -438,5 +439,20 @@ namespace ps2_syscalls
     std::mutex& getGuestExecMutex()
     {
         return g_guest_exec_mutex;
+    }
+
+    std::vector<WorkerSnapshot> snapshotWorkerCtxs()
+    {
+        std::lock_guard<std::mutex> lk(g_worker_watchdog_mutex);
+        std::vector<WorkerSnapshot> out;
+        out.reserve(g_worker_watchdog_ctx.size());
+        for (auto &kv : g_worker_watchdog_ctx)
+        {
+            R5900Context *c = kv.second;
+            if (!c) continue;
+            uint32_t ra = static_cast<uint32_t>(_mm_extract_epi32(c->r[31], 0));
+            out.push_back({kv.first, c->pc, ra});
+        }
+        return out;
     }
 }

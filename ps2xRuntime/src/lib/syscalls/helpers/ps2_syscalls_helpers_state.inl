@@ -6,6 +6,20 @@
 // ---------------------------------------------------------------------------
 static std::mutex g_guest_exec_mutex;
 
+static std::mutex g_worker_watchdog_mutex;
+static std::unordered_map<int, R5900Context*> g_worker_watchdog_ctx;
+
+static void registerWorkerCtxForWatchdog(int tid, R5900Context* ctx)
+{
+    std::lock_guard<std::mutex> lk(g_worker_watchdog_mutex);
+    g_worker_watchdog_ctx[tid] = ctx;
+}
+static void unregisterWorkerCtxForWatchdog(int tid)
+{
+    std::lock_guard<std::mutex> lk(g_worker_watchdog_mutex);
+    g_worker_watchdog_ctx.erase(tid);
+}
+
 std::unordered_map<int, FILE *> g_fileDescriptors;
 int g_nextFd = 3; // Start after stdin, stdout, stderr
 

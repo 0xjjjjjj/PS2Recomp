@@ -3,11 +3,11 @@
 
 #include "ps2_runtime.h"
 #include "ps2_call_list.h"
+#include <vector>
 #include <mutex>
 #include <atomic>
 #include <thread>
 
-// Number of active host threads spawned for PS2 thread emulation
 extern std::atomic<int> g_activeThreads;
 
 static std::mutex g_sys_fd_mutex;
@@ -23,19 +23,15 @@ namespace ps2_syscalls
     void notifyRuntimeStop();
     void dispatchDmacForChannel(uint8_t *rdram, PS2Runtime *runtime, uint32_t channelBase);
 
-    // Drain pending VBlank ticks and dispatch INTC handlers inline.
-    // Must be called from the main dispatch loop (same thread as guest code).
     void pollVBlank(uint8_t *rdram, PS2Runtime *runtime);
 
-    // Register the calling thread as the main dispatch thread.
-    // Only the main thread polls VBlank in cooperative WaitSema.
     void setMainThread();
     bool isMainThread();
 
-    // Guest execution mutex — serializes guest code on shared rdram.
-    // PS2 EE is single-core; all guest threads must hold this while running.
-    // Release before blocking waits, reacquire after waking.
     std::mutex& getGuestExecMutex();
+
+    struct WorkerSnapshot { int tid; uint32_t pc; uint32_t ra; };
+    std::vector<WorkerSnapshot> snapshotWorkerCtxs();
 }
 
-#endif // PS2_SYSCALLS_H
+#endif

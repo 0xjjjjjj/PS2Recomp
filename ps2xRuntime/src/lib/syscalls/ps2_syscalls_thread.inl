@@ -344,6 +344,25 @@ void StartThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                       << " arg=0x" << info->arg << std::dec << std::endl;
 
             bool exited = false;
+            registerWorkerCtxForWatchdog(tid, threadCtx);
+
+            static const std::unordered_set<uint32_t> kHeadlessThreadBlacklist = {
+                0x2e89a8u,
+            };
+            if (kHeadlessThreadBlacklist.count(info->entry))
+            {
+                std::cerr << "[StartThread] BLACKLISTED entry 0x" << std::hex << info->entry
+                          << " tid=" << std::dec << tid
+                          << " — skipping guest execution (headless idle)" << std::endl;
+                std::unique_lock<std::mutex> lock(info->m);
+                info->status = THS_WAIT;
+                info->waitType = TSW_SLEEP;
+                info->cv.wait(lock, [&]() { return info->terminated.load() || (runtime && runtime->isStopRequested()); });
+                unregisterWorkerCtxForWatchdog(tid);
+                g_activeThreads.fetch_sub(1, std::memory_order_relaxed);
+                return;
+            }
+
             try
             {
                 // Acquire guest exec mutex — worker threads share rdram with main thread
@@ -406,6 +425,7 @@ void StartThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             }
             // Always release the guest exec mutex when thread exits
             g_guest_exec_mutex.unlock();
+            unregisterWorkerCtxForWatchdog(tid);
 
             if (!exited)
             {
@@ -667,27 +687,34 @@ void ReferThreadStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         return;
     }
 
-    ee_thread_status_t *status = reinterpret_cast<ee_thread_status_t *>(getMemPtr(rdram, statusAddr));
-    if (!status)
+    if (isMainThread())
     {
-        setReturnS32(ctx, KE_ERROR);
-        return;
+        auto &mtx = getGuestExecMutex();
+        mtx.unlock();
+        pollVBlank(rdram, runtime);
+        std::this_thread::yield();
+        mtx.lock();
     }
 
+    ee_thread_status_t *status = statusAddr ? reinterpret_cast<ee_thread_status_t *>(getMemPtr(rdram, statusAddr)) : nullptr;
+
     std::lock_guard<std::mutex> lock(info->m);
-    status->status = info->status;
-    status->func = info->entry;
-    status->stack = info->stack;
-    status->stack_size = info->stackSize;
-    status->gp_reg = info->gp;
-    status->initial_priority = info->priority;
-    status->current_priority = info->currentPriority;
-    status->attr = info->attr;
-    status->option = info->option;
-    status->waitType = info->waitType;
-    status->waitId = info->waitId;
-    status->wakeupCount = info->wakeupCount;
-    setReturnS32(ctx, KE_OK);
+    if (status)
+    {
+        status->status = info->status;
+        status->func = info->entry;
+        status->stack = info->stack;
+        status->stack_size = info->stackSize;
+        status->gp_reg = info->gp;
+        status->initial_priority = info->priority;
+        status->current_priority = info->currentPriority;
+        status->attr = info->attr;
+        status->option = info->option;
+        status->waitType = info->waitType;
+        status->waitId = info->waitId;
+        status->wakeupCount = info->wakeupCount;
+    }
+    setReturnS32(ctx, info->status);
 }
 
 void SleepThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -714,6 +741,11 @@ void SleepThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     }
     else
     {
+        if (isMainThread())
+        {
+            std::cerr << "[SleepThread] MAIN THREAD blocking" << std::endl;
+        }
+
         info->status = THS_WAIT;
         info->waitType = TSW_SLEEP;
         info->waitId = 0;
