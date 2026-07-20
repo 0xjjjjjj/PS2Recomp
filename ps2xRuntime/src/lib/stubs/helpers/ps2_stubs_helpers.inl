@@ -1489,6 +1489,18 @@ namespace
                           << " chcr=0x" << chcr << std::dec << std::endl;
                 ++g_dmaStubLogCount;
             }
+            static std::atomic<uint64_t> gifCount{0}, vifCount{0}, otherCount{0};
+            static std::atomic<uint64_t> gifQwc{0};
+            if (channelBase == 0x1000a000u) { gifCount++; gifQwc += qwc; }
+            else if (channelBase == 0x10008000u || channelBase == 0x10009000u) vifCount++;
+            else otherCount++;
+            uint64_t g = gifCount.load();
+            if (g > 0 && (g % 500) == 0)
+            {
+                std::cerr << "[dmaStats] gif=" << g << " gifQwc=" << gifQwc.load()
+                          << " vif=" << vifCount.load()
+                          << " other=" << otherCount.load() << std::endl;
+            }
         }
 
         // DMA completes instantly in this runtime — dispatch registered DMAC
