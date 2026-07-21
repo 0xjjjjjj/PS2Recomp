@@ -1363,6 +1363,8 @@ namespace
 
     static void gsDumpTransfer(uint8_t path, const uint8_t *data, uint32_t sizeBytes)
     {
+        if (ps2_stubs::g_halogenGsTransfer)
+            ps2_stubs::g_halogenGsTransfer(path, data, sizeBytes);
         if (!g_gsDumpFile) return;
         std::lock_guard<std::mutex> lk(g_gsDumpMutex);
         uint8_t typ = 0;
@@ -1374,14 +1376,13 @@ namespace
 
     void halogenGsDumpVSync(PS2Runtime *runtime = nullptr)
     {
-        if (!g_gsDumpFile) return;
-        std::lock_guard<std::mutex> lk(g_gsDumpMutex);
-        if (runtime)
+        uint8_t privBuf[8192] = {};
+        bool haveRegs = (runtime != nullptr);
+        if (haveRegs)
         {
             const auto &gs = runtime->memory().gs();
-            uint8_t buf[8192] = {};
-            auto put_lo = [&](int idx, uint64_t v) { std::memcpy(&buf[idx * 16], &v, 8); };
-            auto put_hi = [&](int idx, uint64_t v) { std::memcpy(&buf[4096 + idx * 16], &v, 8); };
+            auto put_lo = [&](int idx, uint64_t v) { std::memcpy(&privBuf[idx * 16], &v, 8); };
+            auto put_hi = [&](int idx, uint64_t v) { std::memcpy(&privBuf[4096 + idx * 16], &v, 8); };
             put_lo(0, gs.pmode);
             put_lo(1, gs.smode1);
             put_lo(2, gs.smode2);
@@ -1401,9 +1402,18 @@ namespace
             put_hi(1, gs.imr);
             put_hi(7, gs.busdir);
             put_hi(15, gs.siglblid);
+        }
+
+        if (ps2_stubs::g_halogenGsVSync)
+            ps2_stubs::g_halogenGsVSync(haveRegs ? privBuf : nullptr);
+
+        if (!g_gsDumpFile) return;
+        std::lock_guard<std::mutex> lk(g_gsDumpMutex);
+        if (haveRegs)
+        {
             uint8_t privTyp = 3;
             std::fwrite(&privTyp, 1, 1, g_gsDumpFile);
-            std::fwrite(buf, 1, 8192, g_gsDumpFile);
+            std::fwrite(privBuf, 1, 8192, g_gsDumpFile);
         }
         uint8_t typ = 1, field = 0;
         std::fwrite(&typ, 1, 1, g_gsDumpFile);

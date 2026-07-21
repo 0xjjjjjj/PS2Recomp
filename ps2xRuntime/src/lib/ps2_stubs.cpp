@@ -23,6 +23,12 @@
 extern uint8_t g_gsPrivRegState[8192];
 extern std::atomic<bool> g_gsPrivRegDirty;
 
+namespace ps2_stubs
+{
+    HalogenGsTransferFn g_halogenGsTransfer = nullptr;
+    HalogenGsVSyncFn g_halogenGsVSync = nullptr;
+}
+
 #include "stubs/helpers/ps2_stubs_helpers.inl"
 
 namespace ps2_stubs

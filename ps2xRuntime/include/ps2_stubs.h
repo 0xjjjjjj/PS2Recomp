@@ -16,6 +16,11 @@ namespace ps2_stubs
 
     void TODO(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void TODO_NAMED(const char *name, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
+    using HalogenGsTransferFn = void (*)(uint8_t path, const void *data, uint32_t size_bytes);
+    using HalogenGsVSyncFn = void (*)(const uint8_t *priv_regs_8k);
+    extern HalogenGsTransferFn g_halogenGsTransfer;
+    extern HalogenGsVSyncFn g_halogenGsVSync;
 }
 
 #endif // PS2_STUBS_H
