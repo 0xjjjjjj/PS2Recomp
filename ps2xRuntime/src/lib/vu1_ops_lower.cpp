@@ -90,6 +90,57 @@ void VU1Interpreter::execute_lower(uint32_t insn)
         m_state.vi[It] = uint16_t(int32_t(int16_t(m_state.vi[Is])) - int32_t(imm));
         return;
     }
+    case 0x10:
+        m_state.vi[1] = (m_state.status_flags & 0xFFF) & (((insn >> 21) & 1) << 11 | (insn & 0x7FF));
+        return;
+    case 0x11:
+    {
+        uint16_t imm = uint16_t(((insn >> 21) & 1) << 11 | (insn & 0x7FF));
+        m_state.status_flags = uint32_t((imm & 0xFC0) | (m_state.status_flags & 0x3F));
+        return;
+    }
+    case 0x12:
+    {
+        uint32_t imm = insn & 0xFFFFFF;
+        m_state.vi[1] = ((m_state.clip_flags & 0xFFFFFF) & imm) ? 1 : 0;
+        return;
+    }
+    case 0x13:
+    {
+        uint32_t imm = insn & 0xFFFFFF;
+        uint32_t hold = (m_state.clip_flags & 0xFFFFFF) | imm;
+        m_state.vi[1] = (hold == 0xFFFFFF) ? 1 : 0;
+        return;
+    }
+    case 0x14:
+    {
+        uint16_t imm = uint16_t(((insn >> 21) & 1) << 11 | (insn & 0x7FF));
+        m_state.vi[It] = (uint16_t(m_state.status_flags & 0xFFF) == imm) ? 1 : 0;
+        return;
+    }
+    case 0x15:
+    {
+        uint16_t imm = uint16_t(((insn >> 21) & 1) << 11 | (insn & 0x7FF));
+        m_state.status_flags = uint32_t((imm & 0xFC0) | (m_state.status_flags & 0x3F));
+        return;
+    }
+    case 0x16:
+    {
+        uint16_t imm = uint16_t(((insn >> 21) & 1) << 11 | (insn & 0x7FF));
+        m_state.vi[It] = uint16_t(m_state.status_flags & 0xFFF) & imm;
+        return;
+    }
+    case 0x17:
+    {
+        uint16_t imm = uint16_t(((insn >> 21) & 1) << 11 | (insn & 0x7FF));
+        m_state.vi[It] = uint16_t(m_state.status_flags & 0xFFF) | imm;
+        return;
+    }
+    case 0x18: m_state.vi[It] = ((m_state.mac_flags & 0xFFFF) == m_state.vi[Is]) ? 1 : 0; return;
+    case 0x1A: m_state.vi[It] = m_state.vi[Is] & uint16_t(m_state.mac_flags & 0xFFFF); return;
+    case 0x1B: m_state.vi[It] = m_state.vi[Is] | uint16_t(m_state.mac_flags & 0xFFFF); return;
+    case 0x1C: m_state.vi[It] = uint16_t(m_state.clip_flags & 0xFFF); return;
+
     case 0x20: branch(imm11()); return;
     case 0x21: m_state.vi[It] = uint16_t(m_state.pc_qw + 2); branch(imm11()); return;
     case 0x24: m_state.branch_pending = true; m_state.branch_target_qw = m_state.vi[Is]; return;
@@ -115,21 +166,29 @@ void VU1Interpreter::execute_lower(uint32_t insn)
     if (sub == 0x34) { m_state.vi[Id] = m_state.vi[Is] & m_state.vi[It]; return; }
     if (sub == 0x35) { m_state.vi[Id] = m_state.vi[Is] | m_state.vi[It]; return; }
 
+    uint32_t Fsf = f(insn, 22, 21);
+    uint32_t Ftf = f(insn, 24, 23);
+    uint32_t xyzw = dest;
+    auto write_xyzw = [&](uint32_t reg, uint32_t val_bits) {
+        if (xyzw & 8) m_state.vf[reg].u[0] = val_bits;
+        if (xyzw & 4) m_state.vf[reg].u[1] = val_bits;
+        if (xyzw & 2) m_state.vf[reg].u[2] = val_bits;
+        if (xyzw & 1) m_state.vf[reg].u[3] = val_bits;
+    };
+
     if (sub == 0x3C)
     {
-        uint32_t Fsf = f(insn, 22, 21);
-        uint32_t Ftf = f(insn, 24, 23);
         switch (sub10)
         {
-        case 0x0B: m_state.vf[Ft] = m_state.vf[Fs]; return;
-        case 0x0C:
+        case 0x0C: m_state.vf[Ft] = m_state.vf[Fs]; return;
+        case 0x0D:
         {
             uint32_t addr = m_state.vi[Is];
             std::memcpy(&m_state.vf[Ft], m_state.data + ((addr * 16u) & 0x3FF0u), 16);
             m_state.vi[Is] = uint16_t(addr + 1);
             return;
         }
-        case 0x0D:
+        case 0x0E:
         {
             float fs_v = m_state.vf[Fs].f[Fsf];
             float ft_v = m_state.vf[Ft].f[Ftf];
@@ -139,17 +198,27 @@ void VU1Interpreter::execute_lower(uint32_t insn)
                 m_state.q_reg = fs_v / ft_v;
             return;
         }
-        case 0x0E: m_state.vi[It] = uint16_t(m_state.vf[Fs].u[Fsf] & 0xFFFF); return;
-        case 0x17: do_xgkick(m_state.vi[Is]); return;
+        case 0x0F: m_state.vi[It] = uint16_t(m_state.vf[Fs].u[Fsf] & 0xFFFF); return;
+        case 0x10:
+        {
+            uint32_t r_bits;
+            std::memcpy(&r_bits, &m_state.r_reg, 4);
+            uint32_t cur = 0x3F800000u | (r_bits & 0x007FFFFFu);
+            uint32_t lfsr = (r_bits >> 22) ^ (r_bits >> 25);
+            r_bits = ((r_bits << 1) & 0x007FFFFEu) | (lfsr & 1);
+            std::memcpy(&m_state.r_reg, &r_bits, 4);
+            write_xyzw(Ft, cur);
+            return;
+        }
+        case 0x1B: do_xgkick(m_state.vi[Is]); return;
         default: return;
         }
     }
     if (sub == 0x3D)
     {
-        uint32_t Ftf = f(insn, 24, 23);
         switch (sub10)
         {
-        case 0x0B:
+        case 0x0C:
         {
             VUVec r;
             r.f[0] = m_state.vf[Fs].f[3];
@@ -159,7 +228,7 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             m_state.vf[Ft] = r;
             return;
         }
-        case 0x0C:
+        case 0x0D:
         {
             uint32_t addr = m_state.vi[It];
             std::memcpy(m_state.data + ((addr * 16u) & 0x3FF0u), &m_state.vf[Fs], 16);
@@ -172,14 +241,20 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             m_state.q_reg = std::sqrt(std::fabs(ft_v));
             return;
         }
-        case 0x0F: m_state.vf[Ft].u[0] = uint32_t(m_state.vi[Is]) & 0xFFFF; return;
+        case 0x0F: m_state.vf[Ft].u[0] = uint32_t(int16_t(m_state.vi[Is])); return;
+        case 0x10:
+        {
+            uint32_t r_bits;
+            std::memcpy(&r_bits, &m_state.r_reg, 4);
+            uint32_t val = 0x3F800000u | (r_bits & 0x007FFFFFu);
+            write_xyzw(Ft, val);
+            return;
+        }
         default: return;
         }
     }
     if (sub == 0x3E)
     {
-        uint32_t Fsf = f(insn, 22, 21);
-        uint32_t Ftf = f(insn, 24, 23);
         switch (sub10)
         {
         case 0x0D:
@@ -205,6 +280,13 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             m_state.vi[It] = uint16_t(word);
             return;
         }
+        case 0x10:
+        {
+            uint32_t fs_u = m_state.vf[Fs].u[Fsf];
+            uint32_t r_bits = 0x3F800000u | (fs_u & 0x007FFFFFu);
+            std::memcpy(&m_state.r_reg, &r_bits, 4);
+            return;
+        }
         default: return;
         }
     }
@@ -219,6 +301,7 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             m_state.vi[It] = uint16_t(addr);
             return;
         }
+        case 0x0E: return;
         case 0x0F:
         {
             uint32_t addr = m_state.vi[It];
@@ -226,6 +309,16 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             std::memcpy(m_state.data + ((addr * 16u) & 0x3FF0u), &data, 4);
             return;
         }
+        case 0x10:
+        {
+            uint32_t fs_u = m_state.vf[Fs].u[Fsf];
+            uint32_t r_bits;
+            std::memcpy(&r_bits, &m_state.r_reg, 4);
+            r_bits = 0x3F800000u | ((r_bits ^ fs_u) & 0x007FFFFFu);
+            std::memcpy(&m_state.r_reg, &r_bits, 4);
+            return;
+        }
+        case 0x1E: return;
         default: return;
         }
     }
