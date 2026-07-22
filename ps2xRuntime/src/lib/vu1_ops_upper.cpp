@@ -281,7 +281,19 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
             if (opcode == 0x3C) acc_mul(m_state.q_reg);
             else if (opcode == 0x3D) { for (int c = 0; c < 4; ++c) fs_res.f[c] = std::fabs(vfs.f[c]); wrote_fd = true; }
             else if (opcode == 0x3E) acc_mul(m_state.i_reg);
-            else return true;
+            else
+            {
+                float w = std::fabs(vft.f[3]);
+                m_state.clip_flags = (m_state.clip_flags << 6) & 0xFFFFFF;
+                if (vfs.f[0] > w) m_state.clip_flags |= 0x01;
+                if (vfs.f[0] < -w) m_state.clip_flags |= 0x02;
+                if (vfs.f[1] > w) m_state.clip_flags |= 0x04;
+                if (vfs.f[1] < -w) m_state.clip_flags |= 0x08;
+                if (vfs.f[2] > w) m_state.clip_flags |= 0x10;
+                if (vfs.f[2] < -w) m_state.clip_flags |= 0x20;
+                m_state.clip_flags &= 0xFFFFFF;
+                return true;
+            }
             break;
         case 0x08:
             if (opcode == 0x3C) acc_add(m_state.q_reg);

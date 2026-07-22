@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <atomic>
 
@@ -102,7 +103,11 @@ void VU1Interpreter::execute_lower(uint32_t insn)
     case 0x12:
     {
         uint32_t imm = insn & 0xFFFFFF;
-        m_state.vi[1] = ((m_state.clip_flags & 0xFFFFFF) & imm) ? 1 : 0;
+        uint32_t combined = (m_state.clip_flags & 0xFFFFFF);
+        if (getenv("HALOGEN_VU1_FCAND_HACK"))
+            m_state.vi[1] = 1;
+        else
+            m_state.vi[1] = (combined & imm) ? 1 : 0;
         return;
     }
     case 0x13:
