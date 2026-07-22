@@ -128,8 +128,25 @@ void VU1Interpreter::run_until_halt()
     }
     if (iter >= max_iters)
     {
-        fprintf(stderr, "[vu1] runaway program halted at %u iters pc=0x%x\n",
-                iter, m_state.pc_qw);
+        static std::atomic<uint32_t> runaway_log{0};
+        uint32_t rl = runaway_log.fetch_add(1, std::memory_order_relaxed);
+        if (rl < 3)
+        {
+            fprintf(stderr, "[vu1] runaway pc=0x%x — last 8 insn pairs (pc:upper/lower):\n", m_state.pc_qw);
+            for (int i = -4; i <= 3; ++i)
+            {
+                int32_t p = int32_t(m_state.pc_qw) + i;
+                if (p < 0 || p >= 0x800) continue;
+                uint32_t off = uint32_t(p * 8) & 0x3FFFu;
+                uint32_t lo, up;
+                std::memcpy(&lo, m_state.code + off, 4);
+                std::memcpy(&up, m_state.code + off + 4, 4);
+                uint32_t l_top = (lo >> 25) & 0x7F;
+                uint32_t u_top = (up >> 26) & 0x3F;
+                fprintf(stderr, "  pc=0x%03x  U=0x%08x[op=0x%02x]  L=0x%08x[top=0x%02x]\n",
+                        p, up, u_top, lo, l_top);
+            }
+        }
         m_state.running = false;
     }
 }
