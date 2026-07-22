@@ -106,7 +106,7 @@ uint32_t VIF1Processor::handle_vifcode(uint32_t vifcode, const uint8_t *payload,
     case 0x51: // DIRECTHL
         return handle_direct(immediate, payload, remaining, true);
     default:
-        if (cmd >= 0x60 && cmd <= 0x7F)
+        if ((cmd & 0x60) >= 0x40)
             return handle_unpack(cmd, immediate, num, payload, remaining);
         return 0;
     }
@@ -135,12 +135,26 @@ uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t 
 {
     uint32_t vn = (cmd >> 2) & 0x3;
     uint32_t vl = cmd & 0x3;
-    uint32_t comp_bytes[4] = {4, 2, 1, 2};
-    uint32_t bytes_per_comp = comp_bytes[vl];
     uint32_t comps = vn + 1;
-    if (vl == 3 && vn == 3) { comps = 1; bytes_per_comp = 2; }
+    uint32_t bytes_per_comp = 0;
+    if (vl == 0) bytes_per_comp = 4;
+    else if (vl == 1) bytes_per_comp = 2;
+    else if (vl == 2) bytes_per_comp = 1;
+    else { comps = 1; bytes_per_comp = 2; }
     uint32_t bytes_per_elem = comps * bytes_per_comp;
-    uint32_t total_bytes = uint32_t(num) * bytes_per_elem;
+
+    uint32_t wl = m_state.cycle_wl ? m_state.cycle_wl : 4;
+    uint32_t cl = m_state.cycle_cl ? m_state.cycle_cl : 4;
+    uint32_t source_elems;
+    if (cl >= wl)
+        source_elems = num;
+    else
+    {
+        uint32_t full_cycles = num / wl;
+        uint32_t rem = num % wl;
+        source_elems = full_cycles * cl + (rem < cl ? rem : cl);
+    }
+    uint32_t total_bytes = source_elems * bytes_per_elem;
     total_bytes = (total_bytes + 3u) & ~3u;
     if (total_bytes > remaining) total_bytes = remaining & ~3u;
 
@@ -219,7 +233,7 @@ void VIF1Processor::dump_cmd_histogram() const
         uint64_t n = m_cmd_hist[c].load(std::memory_order_relaxed);
         if (n == 0) continue;
         const char *nm = names[c];
-        if (!nm && c >= 0x60 && c <= 0x7F) nm = "UNPACK";
+        if (!nm && (c & 0x60) >= 0x40) nm = "UNPACK";
         if (!nm) nm = "???";
         fprintf(stderr, "[vif1-hist] CMD=0x%02x %-10s count=%llu\n", c, nm, (unsigned long long)n);
     }

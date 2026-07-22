@@ -798,9 +798,19 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     }
                     if (channelBase == 0x10009000)
                     {
-                        g_vif1.process(m_rdram + src, bytes);
                         static std::atomic<uint32_t> vifRunCount{0};
                         uint32_t vc = vifRunCount.fetch_add(1, std::memory_order_relaxed);
+                        if (vc < 3 && bytes >= 64)
+                        {
+                            fprintf(stderr, "[vif1-hex#%u] bytes=%u first-64:\n  ", vc, bytes);
+                            for (uint32_t i = 0; i < 64; ++i)
+                            {
+                                fprintf(stderr, "%02x ", (m_rdram + src)[i]);
+                                if ((i & 15) == 15) fprintf(stderr, "\n  ");
+                            }
+                            fprintf(stderr, "\n");
+                        }
+                        g_vif1.process(m_rdram + src, bytes);
                         if (vc == 30)
                         {
                             fprintf(stderr, "[vif1-process] after 30 DMAs: vifcodes=%llu xgkicks=%llu\n",
@@ -832,6 +842,8 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         uint16_t tagQwc = static_cast<uint16_t>(tag & 0xFFFF);
                         uint32_t id = static_cast<uint32_t>((tag >> 28) & 0x7);
                         uint32_t addr = static_cast<uint32_t>((tag >> 32) & 0x7FFFFFF);
+                        if (channelBase == 0x10009000 && physTag + 16 <= PS2_RAM_SIZE)
+                            g_vif1.process(tp + 8, 8);
                         uint32_t nextTadr = tadr;
                         bool done = false;
                         switch (id)

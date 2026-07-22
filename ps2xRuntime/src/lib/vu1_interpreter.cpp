@@ -36,6 +36,31 @@ void VU1Interpreter::attach_memory(uint8_t *code_mem, uint8_t *data_mem)
 void VU1Interpreter::kick(uint32_t start_addr_qw)
 {
     if (!m_state.code || !m_state.data) return;
+
+    static const char *hack_env = std::getenv("HALOGEN_VU1_AUTOXGKICK");
+    if (hack_env && *hack_env != '0')
+    {
+        for (uint32_t base = 0; base < 0x3F00; base += 16)
+        {
+            uint64_t tagLo;
+            std::memcpy(&tagLo, m_state.data + base, 8);
+            uint32_t nloop = uint32_t(tagLo & 0x7FFF);
+            uint32_t flg = uint32_t((tagLo >> 58) & 0x3);
+            uint32_t nreg = uint32_t((tagLo >> 60) & 0xF);
+            bool eop = (tagLo >> 15) & 1;
+            if (nloop == 0 || nloop > 1024 || flg == 3) continue;
+            uint32_t qwPerLoop = (flg == 0) ? (nreg == 0 ? 16 : nreg)
+                               : (flg == 1) ? ((nreg == 0 ? 16 : nreg) + 1) / 2
+                               : 1;
+            uint32_t payload_qw = nloop * qwPerLoop;
+            uint32_t total_bytes = (1 + payload_qw) * 16;
+            if (base + total_bytes > 0x4000) continue;
+            do_xgkick(base / 16);
+            if (eop) break;
+        }
+        return;
+    }
+
     m_state.pc_qw = start_addr_qw;
     m_state.next_pc_qw = start_addr_qw + 1;
     m_state.branch_pending = false;
