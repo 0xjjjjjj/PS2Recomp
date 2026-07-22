@@ -1,0 +1,153 @@
+#include "vu1_interpreter.h"
+#include "ps2_memory.h"
+#include "ps2_stubs.h"
+
+#include <cstring>
+#include <cstdio>
+
+namespace ps2xRuntime {
+
+VU1Interpreter::VU1Interpreter() { reset(); }
+VU1Interpreter::~VU1Interpreter() = default;
+
+void VU1Interpreter::reset()
+{
+    m_state = VU1State{};
+    m_state.r_reg = 0.5f;
+}
+
+void VU1Interpreter::attach_memory(uint8_t *code_mem, uint8_t *data_mem)
+{
+    m_state.code = code_mem;
+    m_state.data = data_mem;
+}
+
+void VU1Interpreter::kick(uint32_t start_addr_qw)
+{
+    if (!m_state.code || !m_state.data) return;
+    m_state.pc_qw = start_addr_qw;
+    m_state.next_pc_qw = start_addr_qw + 1;
+    m_state.branch_pending = false;
+    m_state.running = true;
+    run_until_halt();
+}
+
+void VU1Interpreter::run_until_halt()
+{
+    if (!m_state.code) return;
+    const uint32_t max_iters = 200000;
+    uint32_t iter = 0;
+    while (m_state.running && iter < max_iters)
+    {
+        uint32_t off = (m_state.pc_qw * 8u) & 0x3FFFu;
+        uint32_t lower, upper;
+        std::memcpy(&lower, m_state.code + off, 4);
+        std::memcpy(&upper, m_state.code + off + 4, 4);
+
+        bool i_bit = (upper & 0x80000000u) != 0;
+        bool e_bit = (upper & 0x40000000u) != 0;
+
+        if (i_bit)
+        {
+            std::memcpy(&m_state.i_reg, &lower, 4);
+            execute_upper(upper);
+        }
+        else
+        {
+            execute_pair(upper, lower);
+        }
+
+        m_executed.fetch_add(1, std::memory_order_relaxed);
+
+        if (m_state.branch_pending)
+        {
+            uint32_t after_delay = m_state.next_pc_qw;
+            m_state.pc_qw = after_delay;
+            m_state.next_pc_qw = after_delay + 1;
+        }
+        else
+        {
+            m_state.pc_qw = m_state.next_pc_qw;
+            m_state.next_pc_qw = m_state.pc_qw + 1;
+        }
+
+        if (e_bit)
+        {
+            uint32_t post_off = (m_state.pc_qw * 8u) & 0x3FFFu;
+            uint32_t plow, pup;
+            std::memcpy(&plow, m_state.code + post_off, 4);
+            std::memcpy(&pup, m_state.code + post_off + 4, 4);
+            execute_pair(pup, plow);
+            m_state.running = false;
+            break;
+        }
+
+        if (m_state.branch_pending)
+        {
+            m_state.pc_qw = m_state.branch_target_qw;
+            m_state.next_pc_qw = m_state.branch_target_qw + 1;
+            m_state.branch_pending = false;
+        }
+        ++iter;
+    }
+    if (iter >= max_iters)
+    {
+        fprintf(stderr, "[vu1] runaway program halted at %u iters pc=0x%x\n",
+                iter, m_state.pc_qw);
+        m_state.running = false;
+    }
+}
+
+void VU1Interpreter::execute_pair(uint32_t upper, uint32_t lower)
+{
+    execute_upper(upper);
+    execute_lower(lower);
+}
+
+bool VU1Interpreter::execute_upper(uint32_t insn)
+{
+    (void)insn;
+    return true;
+}
+
+void VU1Interpreter::execute_lower(uint32_t insn)
+{
+    uint32_t opcode = (insn >> 25) & 0x7F;
+    if (opcode == 0x3F)
+    {
+        uint32_t src_reg = (insn >> 11) & 0x1F;
+        do_xgkick(m_state.vi[src_reg & 0xF]);
+    }
+}
+
+void VU1Interpreter::do_xgkick(uint32_t src_qw_addr)
+{
+    if (!m_state.data) return;
+    uint32_t off = (src_qw_addr * 16u) & 0x3FFFu;
+    const uint8_t *pkt = m_state.data + off;
+    uint32_t remaining = 0x4000u - off;
+    uint32_t scan = 0;
+    while (scan + 16 <= remaining)
+    {
+        uint64_t tagLo;
+        std::memcpy(&tagLo, pkt + scan, 8);
+        uint32_t nloop = uint32_t(tagLo & 0x7FFF);
+        uint32_t flg = uint32_t((tagLo >> 58) & 0x3);
+        uint32_t nreg = uint32_t((tagLo >> 60) & 0xF);
+        if (nreg == 0) nreg = 16;
+        scan += 16;
+        uint32_t payload_qw = 0;
+        if (flg == 0) payload_qw = nloop * nreg;
+        else if (flg == 1) payload_qw = nloop * ((nreg + 1) / 2);
+        else payload_qw = nloop;
+        scan += payload_qw * 16;
+        bool eop = (tagLo >> 15) & 1;
+        if (eop) break;
+    }
+    if (scan > remaining) scan = remaining;
+    if (ps2_stubs::g_halogenGsTransfer && scan > 0)
+        ps2_stubs::g_halogenGsTransfer(1, pkt, scan);
+    m_xgkicks.fetch_add(1, std::memory_order_relaxed);
+}
+
+}
