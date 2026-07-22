@@ -50,6 +50,16 @@ void VU1Interpreter::execute_lower(uint32_t insn)
         uint32_t addr = uint32_t(int32_t(int16_t(m_state.vi[Is])) + imm);
         uint32_t off = (addr * 16u) & 0x3FF0u;
         std::memcpy(&m_state.vf[Ft], m_state.data + off, 16);
+        static std::atomic<uint32_t> lq_log{0};
+        if (m_state.pc_qw >= 768 && Ft != 0)
+        {
+            uint32_t ll = lq_log.fetch_add(1, std::memory_order_relaxed);
+            if (ll < 20)
+                fprintf(stderr, "[vu1-LQ] pc=0x%x read qw=%u -> vf%u.xyzw=%.3f,%.3f,%.3f,%.3f\n",
+                        m_state.pc_qw, (addr & 0x3FF), Ft,
+                        m_state.vf[Ft].f[0], m_state.vf[Ft].f[1],
+                        m_state.vf[Ft].f[2], m_state.vf[Ft].f[3]);
+        }
         return;
     }
     case 0x01:
@@ -58,6 +68,16 @@ void VU1Interpreter::execute_lower(uint32_t insn)
         uint32_t addr = uint32_t(int32_t(int16_t(m_state.vi[It])) + imm);
         uint32_t off = (addr * 16u) & 0x3FF0u;
         std::memcpy(m_state.data + off, &m_state.vf[Fs], 16);
+        static std::atomic<uint32_t> sq_log{0};
+        if (m_state.pc_qw >= 768)
+        {
+            uint32_t sl = sq_log.fetch_add(1, std::memory_order_relaxed);
+            if (sl < 20)
+                fprintf(stderr, "[vu1-SQ] pc=0x%x wrote qw=%u vf%u.xyzw=%.3f,%.3f,%.3f,%.3f\n",
+                        m_state.pc_qw, (addr & 0x3FF), Fs,
+                        m_state.vf[Fs].f[0], m_state.vf[Fs].f[1],
+                        m_state.vf[Fs].f[2], m_state.vf[Fs].f[3]);
+        }
         return;
     }
     case 0x04:
@@ -238,6 +258,14 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             uint32_t addr = m_state.vi[It];
             std::memcpy(m_state.data + ((addr * 16u) & 0x3FF0u), &m_state.vf[Fs], 16);
             m_state.vi[It] = uint16_t(addr + 1);
+            static std::atomic<uint32_t> sqi_log{0};
+            uint32_t sl = sqi_log.fetch_add(1, std::memory_order_relaxed);
+            if (sl < 20)
+                fprintf(stderr, "[vu1-SQI] wrote qw=%u vf%u.xyzw=%.3f,%.3f,%.3f,%.3f  vi%u->qw%u\n",
+                        (addr & 0x3FF), Fs,
+                        m_state.vf[Fs].f[0], m_state.vf[Fs].f[1],
+                        m_state.vf[Fs].f[2], m_state.vf[Fs].f[3],
+                        It, (uint16_t(addr + 1) & 0x3FF));
             return;
         }
         case 0x0E:

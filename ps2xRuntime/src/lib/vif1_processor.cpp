@@ -2,7 +2,9 @@
 #include "vu1_interpreter.h"
 #include "ps2_stubs.h"
 
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace ps2xRuntime {
@@ -178,6 +180,11 @@ uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t 
             uint32_t base_qw = flag ? (m_state.tops + addr) : addr;
             uint32_t dest_off = (base_qw * 16u) & 0x3FFFu;
 
+            static std::atomic<uint32_t> unpack_log{0};
+            uint32_t ul = unpack_log.fetch_add(1, std::memory_order_relaxed);
+            if (ul < 10)
+                fprintf(stderr, "[vif1-UNPACK] cmd=0x%02x num=%u vn=%u vl=%u -> data qw base=%u\n",
+                        cmd, num, vn, vl, (base_qw & 0x3FF));
             for (uint32_t i = 0; i < num; ++i)
             {
                 uint8_t elem_bytes[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
@@ -228,9 +235,12 @@ void VIF1Processor::handle_mscal(uint16_t immediate)
     if (!m_vu1) return;
     static std::atomic<uint32_t> mscal_log{0};
     uint32_t ml = mscal_log.fetch_add(1, std::memory_order_relaxed);
+    uint16_t final_pc = immediate;
+    if (const char *ov = getenv("HALOGEN_VU1_MSCAL_OFFSET"))
+        final_pc = uint16_t(immediate + uint16_t(atoi(ov)));
     if (ml < 5)
-        fprintf(stderr, "[vif1-mscal] kick_qw=%u\n", immediate);
-    m_vu1->kick(immediate);
+        fprintf(stderr, "[vif1-mscal] kick_qw=%u (final=%u)\n", immediate, final_pc);
+    m_vu1->kick(final_pc);
 }
 
 void VIF1Processor::dump_cmd_histogram() const
