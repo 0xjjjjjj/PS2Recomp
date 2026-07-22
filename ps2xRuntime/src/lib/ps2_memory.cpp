@@ -704,34 +704,88 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     }
                     if (channelBase == 0x1000A000 && bytes >= 16)
                     {
-                        const uint8_t *pkt = m_rdram + src;
-                        uint32_t nqw = bytes / 16;
-                        for (uint32_t i = 0; i + 1 < nqw; ++i)
+                        static std::atomic<uint32_t> gifFrameSeenFBP[512]{};
+                        static std::atomic<uint32_t> gifFrameTotal{0};
+                        auto logFrame = [&](uint8_t regAddr, uint64_t frameVal)
                         {
-                            uint8_t regAddr = pkt[i * 16 + 8];
                             if (regAddr == 0x4C || regAddr == 0x4D)
                             {
-                                uint64_t frameVal;
-                                std::memcpy(&frameVal, pkt + i * 16, 8);
                                 uint32_t fbp = uint32_t(frameVal & 0x1FF);
                                 uint32_t fbw = uint32_t((frameVal >> 16) & 0x3F);
                                 uint32_t psm = uint32_t((frameVal >> 24) & 0x3F);
-                                static std::atomic<uint32_t> frameLogCount{0};
-                                static std::atomic<uint32_t> seenFBP[512]{};
-                                uint32_t prev = seenFBP[fbp].fetch_add(1, std::memory_order_relaxed);
-                                uint32_t total = frameLogCount.fetch_add(1, std::memory_order_relaxed);
-                                if (prev == 0 || total < 20)
+                                if (psm > 0x3A) return;
+                                uint32_t prev = gifFrameSeenFBP[fbp].fetch_add(1, std::memory_order_relaxed);
+                                uint32_t total = gifFrameTotal.fetch_add(1, std::memory_order_relaxed);
+                                if (prev < 3 || total < 40)
                                 {
-                                    fprintf(stderr, "[gif-FRAME%s] FBP=0x%x FBW=%u PSM=0x%x (write#%u to this FBP, total=%u)\n",
+                                    fprintf(stderr, "[gif-FRAME%s] FBP=0x%x FBW=%u PSM=0x%x (occ#%u total=%u)\n",
                                             (regAddr == 0x4C) ? "1" : "2", fbp, fbw, psm, prev + 1, total + 1);
                                 }
+                                return;
                             }
+                            if (regAddr == 0x50)
+                            {
+                                uint32_t sfbp = uint32_t(frameVal & 0x3FFF);
+                                uint32_t sfbw = uint32_t((frameVal >> 16) & 0x3F);
+                                uint32_t spsm = uint32_t((frameVal >> 24) & 0x3F);
+                                uint32_t dfbp = uint32_t((frameVal >> 32) & 0x3FFF);
+                                uint32_t dfbw = uint32_t((frameVal >> 48) & 0x3F);
+                                uint32_t dpsm = uint32_t((frameVal >> 56) & 0x3F);
+                                static std::atomic<uint32_t> blitCount{0};
+                                uint32_t c = blitCount.fetch_add(1, std::memory_order_relaxed);
+                                if (c < 20)
+                                {
+                                    fprintf(stderr, "[gif-BITBLTBUF] src FBP=0x%x FBW=%u PSM=0x%x -> dst FBP=0x%x FBW=%u PSM=0x%x (#%u)\n",
+                                            sfbp, sfbw, spsm, dfbp, dfbw, dpsm, c + 1);
+                                }
+                            }
+                        };
+                        const uint8_t *pkt = m_rdram + src;
+                        uint32_t nqw = bytes / 16;
+                        uint32_t qi = 0;
+                        while (qi < nqw)
+                        {
+                            uint64_t tagLo, tagHi;
+                            std::memcpy(&tagLo, pkt + qi * 16, 8);
+                            std::memcpy(&tagHi, pkt + qi * 16 + 8, 8);
+                            uint32_t nloop = uint32_t(tagLo & 0x7FFF);
+                            uint32_t flg = uint32_t((tagLo >> 58) & 0x3);
+                            uint32_t nreg = uint32_t((tagLo >> 60) & 0xF);
+                            if (nreg == 0) nreg = 16;
+                            qi += 1;
+                            if (flg == 0)
+                            {
+                                for (uint32_t loop = 0; loop < nloop && qi + nreg <= nqw; ++loop)
+                                {
+                                    for (uint32_t r = 0; r < nreg; ++r)
+                                    {
+                                        uint32_t regDesc = uint32_t((tagHi >> (r * 4)) & 0xF);
+                                        if (regDesc == 0x0E)
+                                        {
+                                            uint64_t data;
+                                            std::memcpy(&data, pkt + qi * 16, 8);
+                                            uint8_t targetReg = pkt[qi * 16 + 8];
+                                            logFrame(targetReg, data);
+                                        }
+                                        qi += 1;
+                                    }
+                                }
+                            }
+                            else if (flg == 1)
+                            {
+                                uint32_t qwPerLoop = (nreg + 1) / 2;
+                                qi += nloop * qwPerLoop;
+                            }
+                            else
+                            {
+                                qi += nloop;
+                            }
+                            if ((tagLo >> 15) & 1) break;
                         }
                     }
-                    if (ps2_stubs::g_halogenGsTransfer)
+                    if (ps2_stubs::g_halogenGsTransfer && channelBase == 0x1000A000)
                     {
-                        uint8_t gifPath = (channelBase == 0x1000A000) ? 2 : 1;
-                        ps2_stubs::g_halogenGsTransfer(gifPath, m_rdram + src, bytes);
+                        ps2_stubs::g_halogenGsTransfer(2, m_rdram + src, bytes);
                     }
                 };
 
