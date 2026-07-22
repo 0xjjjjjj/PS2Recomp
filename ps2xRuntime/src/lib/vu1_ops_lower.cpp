@@ -9,222 +9,201 @@ namespace ps2xRuntime {
 
 namespace {
 
-inline uint32_t lfield(uint32_t insn, uint32_t hi, uint32_t lo)
+inline uint32_t f(uint32_t insn, uint32_t hi, uint32_t lo)
 {
-    uint32_t width = hi - lo + 1;
-    return (insn >> lo) & ((1u << width) - 1u);
+    uint32_t w = hi - lo + 1;
+    return (insn >> lo) & ((1u << w) - 1u);
 }
 
-inline int16_t sext11(uint32_t v)
+inline int32_t sext11(uint32_t v)
 {
     v &= 0x7FF;
-    if (v & 0x400) v |= ~0x7FFu;
-    return int16_t(v);
-}
-
-inline int16_t sext5(uint32_t v)
-{
-    v &= 0x1F;
-    if (v & 0x10) v |= ~0x1Fu;
-    return int16_t(v);
+    return (v & 0x400) ? int32_t(v | 0xFFFFF800u) : int32_t(v);
 }
 
 }
 
 void VU1Interpreter::execute_lower(uint32_t insn)
 {
-    uint32_t top = lfield(insn, 31, 25);
-    uint32_t sub = lfield(insn, 5, 0);
-    uint32_t sub11 = lfield(insn, 10, 0);
-    uint32_t it = lfield(insn, 20, 16);
-    uint32_t is = lfield(insn, 15, 11);
-    uint32_t id = lfield(insn, 10, 6);
-    uint32_t dest = lfield(insn, 24, 21);
+    uint32_t top = f(insn, 31, 25);
+    uint32_t Ft = f(insn, 20, 16);
+    uint32_t Fs = f(insn, 15, 11);
+    uint32_t Fd = f(insn, 10, 6);
+    uint32_t It = Ft & 0xF;
+    uint32_t Is = Fs & 0xF;
+    uint32_t Id = Fd & 0xF;
+    uint32_t dest = f(insn, 24, 21);
     (void)dest;
-    (void)sub;
 
-    if (top == 0x00 && sub11 == 0 && it == 0 && is == 0 && id == 0)
-        return;
+    auto branch = [&](int32_t off_qw) {
+        m_state.branch_pending = true;
+        m_state.branch_target_qw = m_state.pc_qw + off_qw;
+    };
+    auto imm11 = [&]() { return sext11(insn & 0x7FF); };
 
-    if (top == 0x02)
+    switch (top)
     {
-        int16_t imm = sext5(lfield(insn, 25, 21) | (lfield(insn, 20, 16) & 0));
-        int16_t simm = sext11((insn >> 6) & 0x7FF);
-        uint16_t new_val = uint16_t(int32_t(m_state.vi[is & 0xF]) + int32_t(simm));
-        m_state.vi[it & 0xF] = new_val;
-        (void)imm;
-        return;
-    }
-
-    if (top == 0x04)
+    case 0x00:
     {
-        uint32_t addr = m_state.vi[is & 0xF];
+        int32_t imm = imm11();
+        uint32_t addr = uint32_t(int32_t(int16_t(m_state.vi[Is])) + imm);
         uint32_t off = (addr * 16u) & 0x3FF0u;
-        VUVec v{};
-        std::memcpy(&v, m_state.data + off, 16);
-        m_state.vf[it] = v;
+        std::memcpy(&m_state.vf[Ft], m_state.data + off, 16);
         return;
     }
-    if (top == 0x05)
+    case 0x01:
     {
-        uint32_t addr = m_state.vi[it & 0xF];
+        int32_t imm = imm11();
+        uint32_t addr = uint32_t(int32_t(int16_t(m_state.vi[It])) + imm);
         uint32_t off = (addr * 16u) & 0x3FF0u;
-        std::memcpy(m_state.data + off, &m_state.vf[is], 16);
+        std::memcpy(m_state.data + off, &m_state.vf[Fs], 16);
         return;
     }
-
-    if (top == 0x08)
+    case 0x04:
     {
-        int16_t imm = sext11((insn >> 6) & 0x7FF);
-        uint32_t addr = m_state.vi[is & 0xF] + uint32_t(int32_t(imm));
+        int32_t imm = imm11();
+        uint32_t addr = uint32_t(int32_t(int16_t(m_state.vi[Is])) + imm);
         uint32_t off = (addr * 16u) & 0x3FF0u;
-        std::memcpy(&m_state.vf[it], m_state.data + off, 16);
+        uint32_t word;
+        std::memcpy(&word, m_state.data + off, 4);
+        m_state.vi[It] = uint16_t(word);
         return;
     }
-    if (top == 0x09)
+    case 0x05:
     {
-        int16_t imm = sext11((insn >> 6) & 0x7FF);
-        uint32_t addr = m_state.vi[it & 0xF] + uint32_t(int32_t(imm));
+        int32_t imm = imm11();
+        uint32_t addr = uint32_t(int32_t(int16_t(m_state.vi[It])) + imm);
         uint32_t off = (addr * 16u) & 0x3FF0u;
-        std::memcpy(m_state.data + off, &m_state.vf[is], 16);
-        return;
-    }
-    if (top == 0x0A)
-    {
-        int16_t imm = sext11((insn >> 6) & 0x7FF);
-        uint32_t addr = m_state.vi[is & 0xF] + uint32_t(int32_t(imm));
-        uint32_t off = (addr * 4u) & 0x3FFCu;
-        uint32_t data;
-        std::memcpy(&data, m_state.data + off, 4);
-        m_state.vi[it & 0xF] = uint16_t(data);
-        return;
-    }
-    if (top == 0x0B)
-    {
-        int16_t imm = sext11((insn >> 6) & 0x7FF);
-        uint32_t addr = m_state.vi[it & 0xF] + uint32_t(int32_t(imm));
-        uint32_t off = (addr * 4u) & 0x3FFCu;
-        uint32_t data = uint32_t(m_state.vi[is & 0xF]);
+        uint32_t data = uint32_t(m_state.vi[Is]);
         std::memcpy(m_state.data + off, &data, 4);
         return;
     }
-
-    if (top == 0x10)
+    case 0x08:
     {
-        int32_t off = int32_t(int16_t((insn & 0x7FF) << 5)) >> 5;
-        m_state.branch_pending = true;
-        m_state.branch_target_qw = m_state.pc_qw + 1 + off;
+        uint32_t imm = ((insn >> 10) & 0x7800) | (insn & 0x7FF);
+        m_state.vi[It] = uint16_t(int32_t(int16_t(m_state.vi[Is])) + int32_t(imm));
         return;
     }
-    if (top == 0x11)
+    case 0x09:
     {
-        int32_t off = int32_t(int16_t((insn & 0x7FF) << 5)) >> 5;
-        m_state.vi[1] = uint16_t(m_state.pc_qw + 2);
-        m_state.branch_pending = true;
-        m_state.branch_target_qw = m_state.pc_qw + 1 + off;
+        uint32_t imm = ((insn >> 10) & 0x7800) | (insn & 0x7FF);
+        m_state.vi[It] = uint16_t(int32_t(int16_t(m_state.vi[Is])) - int32_t(imm));
         return;
     }
-
-    if (top == 0x14 || top == 0x15 || top == 0x16 || top == 0x17 ||
-        top == 0x18 || top == 0x19)
-    {
-        int32_t off = int32_t(int16_t((insn & 0x7FF) << 5)) >> 5;
-        int32_t a = int32_t(int16_t(m_state.vi[is & 0xF]));
-        int32_t b = int32_t(int16_t(m_state.vi[it & 0xF]));
-        bool take = false;
-        switch (top)
-        {
-        case 0x14: take = (a == 0); break;
-        case 0x15: take = (a >= 0); break;
-        case 0x16: take = (a > 0);  break;
-        case 0x17: take = (a != 0); break;
-        case 0x18: take = (a <= 0); break;
-        case 0x19: take = (a < 0);  break;
-        }
-        (void)b;
-        if (take)
-        {
-            m_state.branch_pending = true;
-            m_state.branch_target_qw = m_state.pc_qw + 1 + off;
-        }
-        return;
-    }
-    if (top == 0x1A || top == 0x1B)
-    {
-        int32_t off = int32_t(int16_t((insn & 0x7FF) << 5)) >> 5;
-        int32_t a = int32_t(int16_t(m_state.vi[is & 0xF]));
-        int32_t b = int32_t(int16_t(m_state.vi[it & 0xF]));
-        bool take = (top == 0x1A) ? (a == b) : (a != b);
-        if (take)
-        {
-            m_state.branch_pending = true;
-            m_state.branch_target_qw = m_state.pc_qw + 1 + off;
-        }
-        return;
+    case 0x20: branch(imm11()); return;
+    case 0x21: m_state.vi[It] = uint16_t(m_state.pc_qw + 2); branch(imm11()); return;
+    case 0x24: m_state.branch_pending = true; m_state.branch_target_qw = m_state.vi[Is]; return;
+    case 0x25: m_state.vi[It] = uint16_t(m_state.pc_qw + 2);
+               m_state.branch_pending = true; m_state.branch_target_qw = m_state.vi[Is]; return;
+    case 0x28: if (m_state.vi[Is] == m_state.vi[It]) branch(imm11()); return;
+    case 0x29: if (m_state.vi[Is] != m_state.vi[It]) branch(imm11()); return;
+    case 0x2C: if (int16_t(m_state.vi[Is]) < 0) branch(imm11()); return;
+    case 0x2D: if (int16_t(m_state.vi[Is]) > 0) branch(imm11()); return;
+    case 0x2E: if (int16_t(m_state.vi[Is]) <= 0) branch(imm11()); return;
+    case 0x2F: if (int16_t(m_state.vi[Is]) >= 0) branch(imm11()); return;
+    default: break;
     }
 
-    if (top == 0x40)
+    if (top != 0x40) return;
+
+    uint32_t sub = f(insn, 5, 0);
+    uint32_t sub10 = f(insn, 10, 6);
+
+    if (sub == 0x30) { m_state.vi[Id] = uint16_t(int16_t(m_state.vi[Is]) + int16_t(m_state.vi[It])); return; }
+    if (sub == 0x31) { m_state.vi[Id] = uint16_t(int16_t(m_state.vi[Is]) - int16_t(m_state.vi[It])); return; }
+    if (sub == 0x32) { m_state.vi[It] = uint16_t(int16_t(m_state.vi[Is]) + sext11(insn & 0x7FF)); return; }
+    if (sub == 0x34) { m_state.vi[Id] = m_state.vi[Is] & m_state.vi[It]; return; }
+    if (sub == 0x35) { m_state.vi[Id] = m_state.vi[Is] | m_state.vi[It]; return; }
+
+    if (sub == 0x3C)
     {
-        if (sub11 == 0x6FC)
+        switch (sub10)
         {
-            do_xgkick(m_state.vi[is & 0xF]);
+        case 0x0B: m_state.vf[Ft] = m_state.vf[Fs]; return;
+        case 0x0C:
+        {
+            uint32_t addr = m_state.vi[Is];
+            std::memcpy(&m_state.vf[Ft], m_state.data + ((addr * 16u) & 0x3FF0u), 16);
+            m_state.vi[Is] = uint16_t(addr + 1);
             return;
         }
-        uint32_t sub_op = insn & 0x3F;
-        uint32_t sub10 = (insn >> 6) & 0x1F;
-        if (sub_op == 0x30 && sub10 == 0x1F)
+        case 0x0D:
         {
-            do_xgkick(m_state.vi[is & 0xF]);
+            m_state.q_reg = m_state.vf[Fs].f[dest ? __builtin_ctz(dest) : 0]
+                          / m_state.vf[Ft].f[dest ? __builtin_ctz(dest) : 0];
             return;
         }
-        if (sub_op == 0x30 && sub10 == 0x0C)
+        case 0x0E: m_state.vi[It] = uint16_t(m_state.vf[Fs].u[0] & 0xFFFF); return;
+        case 0x17: do_xgkick(m_state.vi[Is]); return;
+        default: return;
+        }
+    }
+    if (sub == 0x3D)
+    {
+        switch (sub10)
         {
-            uint32_t addr = m_state.vi[is & 0xF];
-            uint32_t off = (addr * 16u) & 0x3FF0u;
-            std::memcpy(&m_state.vf[it], m_state.data + off, 16);
-            m_state.vi[is & 0xF] = uint16_t(addr + 1);
+        case 0x0B:
+        {
+            VUVec r;
+            r.f[0] = m_state.vf[Fs].f[3];
+            r.f[1] = m_state.vf[Fs].f[0];
+            r.f[2] = m_state.vf[Fs].f[1];
+            r.f[3] = m_state.vf[Fs].f[2];
+            m_state.vf[Ft] = r;
             return;
         }
-        if (sub_op == 0x30 && sub10 == 0x0D)
+        case 0x0C:
         {
-            uint32_t addr = m_state.vi[is & 0xF] - 1;
-            uint32_t off = (addr * 16u) & 0x3FF0u;
-            std::memcpy(&m_state.vf[it], m_state.data + off, 16);
-            m_state.vi[is & 0xF] = uint16_t(addr);
+            uint32_t addr = m_state.vi[It];
+            std::memcpy(m_state.data + ((addr * 16u) & 0x3FF0u), &m_state.vf[Fs], 16);
+            m_state.vi[It] = uint16_t(addr + 1);
             return;
         }
-        if (sub_op == 0x31 && sub10 == 0x0C)
+        case 0x0E: m_state.vf[Ft].u[0] = uint32_t(m_state.vi[Is]) & 0xFFFF; return;
+        default: return;
+        }
+    }
+    if (sub == 0x3E)
+    {
+        switch (sub10)
         {
-            uint32_t addr = m_state.vi[it & 0xF];
-            uint32_t off = (addr * 16u) & 0x3FF0u;
-            std::memcpy(m_state.data + off, &m_state.vf[is], 16);
-            m_state.vi[it & 0xF] = uint16_t(addr + 1);
+        case 0x0D:
+        {
+            uint32_t addr = m_state.vi[Is] - 1;
+            std::memcpy(&m_state.vf[Ft], m_state.data + ((addr * 16u) & 0x3FF0u), 16);
+            m_state.vi[Is] = uint16_t(addr);
             return;
         }
-        if (sub_op == 0x31 && sub10 == 0x0D)
+        case 0x0F:
         {
-            uint32_t addr = m_state.vi[it & 0xF] - 1;
-            uint32_t off = (addr * 16u) & 0x3FF0u;
-            std::memcpy(m_state.data + off, &m_state.vf[is], 16);
-            m_state.vi[it & 0xF] = uint16_t(addr);
+            uint32_t addr = m_state.vi[Is];
+            uint32_t word;
+            std::memcpy(&word, m_state.data + ((addr * 16u) & 0x3FF0u), 4);
+            m_state.vi[It] = uint16_t(word);
             return;
         }
-        if (sub_op == 0x00) { m_state.vi[it & 0xF] = uint16_t(int32_t(m_state.vi[is & 0xF]) + int32_t(m_state.vi[id & 0xF])); return; }
-        if (sub_op == 0x02) { m_state.vi[it & 0xF] = uint16_t(int32_t(m_state.vi[is & 0xF]) - int32_t(m_state.vi[id & 0xF])); return; }
-        if (sub_op == 0x04) { m_state.vi[it & 0xF] = m_state.vi[is & 0xF] & m_state.vi[id & 0xF]; return; }
-        if (sub_op == 0x05) { m_state.vi[it & 0xF] = m_state.vi[is & 0xF] | m_state.vi[id & 0xF]; return; }
-        if (sub_op == 0x2E)
+        default: return;
+        }
+    }
+    if (sub == 0x3F)
+    {
+        switch (sub10)
         {
-            m_state.branch_pending = true;
-            m_state.branch_target_qw = m_state.vi[is & 0xF];
+        case 0x0D:
+        {
+            uint32_t addr = m_state.vi[It] - 1;
+            std::memcpy(m_state.data + ((addr * 16u) & 0x3FF0u), &m_state.vf[Fs], 16);
+            m_state.vi[It] = uint16_t(addr);
             return;
         }
-        if (sub_op == 0x2F)
+        case 0x0F:
         {
-            m_state.vi[it & 0xF] = uint16_t(m_state.pc_qw + 2);
-            m_state.branch_pending = true;
-            m_state.branch_target_qw = m_state.vi[is & 0xF];
+            uint32_t addr = m_state.vi[It];
+            uint32_t data = uint32_t(m_state.vi[Is]);
+            std::memcpy(m_state.data + ((addr * 16u) & 0x3FF0u), &data, 4);
             return;
+        }
+        default: return;
         }
     }
 }
