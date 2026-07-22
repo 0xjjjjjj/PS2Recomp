@@ -1,4 +1,5 @@
 #include "ps2_memory.h"
+#include "ps2_stubs.h"
 #include <iostream>
 #include <cstring>
 #include <stdexcept>
@@ -509,6 +510,15 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
             uint32_t off = address & 7;
             uint64_t mask = 0xFFFFFFFFULL << (off * 8);
             uint64_t newVal = (*reg & ~mask) | ((uint64_t)value << (off * 8));
+            uint32_t regOff = address - PS2_GS_PRIV_REG_BASE - off;
+            if ((regOff == 0x70 || regOff == 0x90) && *reg != newVal)
+            {
+                fprintf(stderr, "[dispfb%s] write32 lane=%u old=0x%llx new=0x%llx (FBP old=0x%llx new=0x%llx)\n",
+                        (regOff == 0x70) ? "1" : "2", off,
+                        (unsigned long long)*reg, (unsigned long long)newVal,
+                        (unsigned long long)((*reg) & 0x1FF),
+                        (unsigned long long)(newVal & 0x1FF));
+            }
             *reg = newVal;
         }
         return;
@@ -546,6 +556,15 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
         uint64_t *reg = gsRegPtr(gs_regs, address);
         if (reg)
         {
+            uint32_t off = address - PS2_GS_PRIV_REG_BASE;
+            if ((off == 0x70 || off == 0x90) && *reg != value)
+            {
+                fprintf(stderr, "[dispfb%s] write64 old=0x%llx new=0x%llx (FBP old=0x%llx new=0x%llx)\n",
+                        (off == 0x70) ? "1" : "2",
+                        (unsigned long long)*reg, (unsigned long long)value,
+                        (unsigned long long)((*reg) & 0x1FF),
+                        (unsigned long long)(value & 0x1FF));
+            }
             *reg = value;
         }
         return;
@@ -670,6 +689,50 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     std::memcpy(m_gsVRAM + dest, m_rdram + src, bytes);
                     m_seenGifCopy = true;
                     m_gifCopyCount.fetch_add(1, std::memory_order_relaxed);
+                    if (channelBase == 0x10009000 && bytes >= 4)
+                    {
+                        static std::atomic<uint32_t> vifCmdCount[256]{};
+                        uint32_t vifcode;
+                        std::memcpy(&vifcode, m_rdram + src, 4);
+                        uint8_t cmd = (vifcode >> 24) & 0x7F;
+                        uint32_t prev = vifCmdCount[cmd].fetch_add(1, std::memory_order_relaxed);
+                        if (prev < 3)
+                        {
+                            fprintf(stderr, "[vif1-dma] first-vifcode CMD=0x%02x qw0=0x%08x bytes=%u (occurrence #%u)\n",
+                                    cmd, vifcode, bytes, prev + 1);
+                        }
+                    }
+                    if (channelBase == 0x1000A000 && bytes >= 16)
+                    {
+                        const uint8_t *pkt = m_rdram + src;
+                        uint32_t nqw = bytes / 16;
+                        for (uint32_t i = 0; i + 1 < nqw; ++i)
+                        {
+                            uint8_t regAddr = pkt[i * 16 + 8];
+                            if (regAddr == 0x4C || regAddr == 0x4D)
+                            {
+                                uint64_t frameVal;
+                                std::memcpy(&frameVal, pkt + i * 16, 8);
+                                uint32_t fbp = uint32_t(frameVal & 0x1FF);
+                                uint32_t fbw = uint32_t((frameVal >> 16) & 0x3F);
+                                uint32_t psm = uint32_t((frameVal >> 24) & 0x3F);
+                                static std::atomic<uint32_t> frameLogCount{0};
+                                static std::atomic<uint32_t> seenFBP[512]{};
+                                uint32_t prev = seenFBP[fbp].fetch_add(1, std::memory_order_relaxed);
+                                uint32_t total = frameLogCount.fetch_add(1, std::memory_order_relaxed);
+                                if (prev == 0 || total < 20)
+                                {
+                                    fprintf(stderr, "[gif-FRAME%s] FBP=0x%x FBW=%u PSM=0x%x (write#%u to this FBP, total=%u)\n",
+                                            (regAddr == 0x4C) ? "1" : "2", fbp, fbw, psm, prev + 1, total + 1);
+                                }
+                            }
+                        }
+                    }
+                    if (ps2_stubs::g_halogenGsTransfer)
+                    {
+                        uint8_t gifPath = (channelBase == 0x1000A000) ? 2 : 1;
+                        ps2_stubs::g_halogenGsTransfer(gifPath, m_rdram + src, bytes);
+                    }
                 };
 
                 if (qwc > 0)
@@ -679,18 +742,61 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                 else
                 {
                     uint32_t tadr = m_ioRegisters[channelBase + 0x30];
-                    uint32_t physTag = translateAddress(tadr);
-                    if (physTag + 16 <= PS2_RAM_SIZE)
+                    uint32_t returnStack = 0;
+                    bool haveReturn = false;
+                    const uint32_t maxTags = 4096;
+                    for (uint32_t iter = 0; iter < maxTags; ++iter)
                     {
+                        uint32_t physTag = 0;
+                        try { physTag = translateAddress(tadr); }
+                        catch (const std::exception &) { break; }
+                        if (physTag + 16 > PS2_RAM_SIZE) break;
                         const uint8_t *tp = m_rdram + physTag;
                         uint64_t tag = loadScalar<uint64_t>(tp, 0, 16, "dma chain tag", tadr);
                         uint16_t tagQwc = static_cast<uint16_t>(tag & 0xFFFF);
                         uint32_t id = static_cast<uint32_t>((tag >> 28) & 0x7);
                         uint32_t addr = static_cast<uint32_t>((tag >> 32) & 0x7FFFFFF);
-                        if (id == 0 || id == 1 || id == 2)
+                        uint32_t nextTadr = tadr;
+                        bool done = false;
+                        switch (id)
                         {
+                        case 0: // REFE: transfer tagQwc from ADDR then end
                             doCopy(addr, tagQwc);
+                            done = true;
+                            break;
+                        case 1: // CNT: transfer tagQwc from tadr+16 (inline data), next tag at tadr+16+tagQwc*16
+                            doCopy(tadr + 16, tagQwc);
+                            nextTadr = tadr + 16 + uint32_t(tagQwc) * 16;
+                            break;
+                        case 2: // NEXT: transfer tagQwc from tadr+16 (inline), next tag at ADDR
+                            doCopy(tadr + 16, tagQwc);
+                            nextTadr = addr;
+                            break;
+                        case 3: // REF: transfer tagQwc from ADDR, next tag at tadr+16
+                        case 4: // REFS: like REF
+                            doCopy(addr, tagQwc);
+                            nextTadr = tadr + 16;
+                            break;
+                        case 5: // CALL: transfer inline, push (tadr+16), jump to ADDR
+                            doCopy(tadr + 16, tagQwc);
+                            if (!haveReturn) { returnStack = tadr + 16 + uint32_t(tagQwc) * 16; haveReturn = true; }
+                            nextTadr = addr;
+                            break;
+                        case 6: // RET: transfer inline, pop return addr
+                            doCopy(tadr + 16, tagQwc);
+                            if (haveReturn) { nextTadr = returnStack; haveReturn = false; }
+                            else done = true;
+                            break;
+                        case 7: // END: transfer inline then end
+                            doCopy(tadr + 16, tagQwc);
+                            done = true;
+                            break;
+                        default:
+                            done = true;
+                            break;
                         }
+                        if (done) break;
+                        tadr = nextTadr;
                     }
                 }
                 m_ioRegisters[address] &= ~0x100;

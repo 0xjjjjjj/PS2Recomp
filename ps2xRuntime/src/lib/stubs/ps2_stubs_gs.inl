@@ -314,8 +314,6 @@ void sceGsSyncPath(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 void sceGsSyncV(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    // On real PS2, this blocks until the next VBlank interrupt.
-    // Cooperative yield: drain VBlank and let worker threads run.
     if (ps2_syscalls::isMainThread())
     {
         auto &mtx = ps2_syscalls::getGuestExecMutex();
@@ -323,6 +321,7 @@ void sceGsSyncV(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         ps2_syscalls::pollVBlank(rdram, runtime);
         std::this_thread::yield();
         mtx.lock();
+        halogenGsDumpVSync(runtime);
     }
     setReturnS32(ctx, 0);
 }
