@@ -25,6 +25,8 @@ add_library(ps2_runtime STATIC
     src/lib/ps2_stubs.cpp
     src/lib/ps2_syscalls.cpp
     src/lib/vu1_interpreter.cpp
+    src/lib/vu1_ops_upper.cpp
+    src/lib/vu1_ops_lower.cpp
     src/lib/vif1_processor.cpp
 )
 

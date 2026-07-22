@@ -140,22 +140,6 @@ void VU1Interpreter::execute_pair(uint32_t upper, uint32_t lower)
     execute_lower(lower);
 }
 
-bool VU1Interpreter::execute_upper(uint32_t insn)
-{
-    (void)insn;
-    return true;
-}
-
-void VU1Interpreter::execute_lower(uint32_t insn)
-{
-    uint32_t opcode = (insn >> 25) & 0x7F;
-    if (opcode == 0x3F)
-    {
-        uint32_t src_reg = (insn >> 11) & 0x1F;
-        do_xgkick(m_state.vi[src_reg & 0xF]);
-    }
-}
-
 void VU1Interpreter::do_xgkick(uint32_t src_qw_addr)
 {
     if (!m_state.data) return;
