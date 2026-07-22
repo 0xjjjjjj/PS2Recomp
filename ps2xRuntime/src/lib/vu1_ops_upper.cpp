@@ -20,6 +20,27 @@ inline void write_dest(VUVec &dst, uint32_t dest_mask, const VUVec &result)
     if (dest_mask & 1) dst.f[3] = result.f[3];
 }
 
+inline void update_mac_lane(uint32_t &macflag, int shift, float f)
+{
+    uint32_t v;
+    std::memcpy(&v, &f, 4);
+    int exp = (v >> 23) & 0xFF;
+    uint32_t s = v & 0x80000000u;
+    if (s) macflag |= (0x0010u << shift);
+    else macflag &= ~(0x0010u << shift);
+    if (f == 0.0f)
+    {
+        macflag = (macflag & ~(0x1100u << shift)) | (0x0001u << shift);
+        return;
+    }
+    if (exp == 0)
+        macflag = (macflag & ~(0x1000u << shift)) | (0x0101u << shift);
+    else if (exp == 0xFF)
+        macflag = (macflag & ~(0x0101u << shift)) | (0x1000u << shift);
+    else
+        macflag = macflag & ~(0x1101u << shift);
+}
+
 inline uint32_t field(uint32_t insn, uint32_t hi, uint32_t lo)
 {
     uint32_t width = hi - lo + 1;
@@ -246,7 +267,21 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
         return false;
     }
 
-    write_dest(vfd, dest_mask, result);
+    const int lane_shift[4] = {3, 2, 1, 0};
+    const uint32_t lane_mask[4] = {8, 4, 2, 1};
+    uint32_t &mac = m_state.mac_flags;
+    for (int c = 0; c < 4; ++c)
+    {
+        if (dest_mask & lane_mask[c])
+        {
+            update_mac_lane(mac, lane_shift[c], result.f[c]);
+            vfd.f[c] = result.f[c];
+        }
+        else
+        {
+            mac &= ~(0x1111u << lane_shift[c]);
+        }
+    }
     return true;
 }
 
