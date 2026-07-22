@@ -51,15 +51,16 @@ inline uint32_t field(uint32_t insn, uint32_t hi, uint32_t lo)
 
 bool VU1Interpreter::execute_upper(uint32_t insn)
 {
-    uint32_t opcode = field(insn, 31, 26);
+    uint32_t opcode = field(insn, 5, 0);
     uint32_t dest_mask = field(insn, 24, 21);
     uint32_t ft = field(insn, 20, 16);
     uint32_t fs = field(insn, 15, 11);
     uint32_t fd = field(insn, 10, 6);
-    uint32_t subop = field(insn, 5, 0);
+    uint32_t subop = field(insn, 10, 6);
     uint32_t bc = field(insn, 1, 0);
+    (void)subop;
 
-    if (opcode == 0x3F && subop == 0x2F) return true;
+    if (opcode == 0x3F) return true;
 
     const VUVec &vfs = m_state.vf[fs];
     const VUVec &vft = m_state.vf[ft];
