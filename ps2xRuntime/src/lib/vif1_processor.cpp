@@ -177,7 +177,7 @@ uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t 
         {
             uint16_t addr = immediate & 0x3FF;
             bool flag = (immediate & 0x8000) != 0;
-            uint32_t base_qw = flag ? (m_state.tops + addr) : addr;
+            uint32_t base_qw = flag ? (m_state.tops + addr) & 0x3FF : addr;
             uint32_t dest_off = (base_qw * 16u) & 0x3FFFu;
 
             static std::atomic<uint32_t> unpack_log{0};
@@ -233,13 +233,32 @@ uint32_t VIF1Processor::handle_direct(uint16_t immediate, const uint8_t *payload
 void VIF1Processor::handle_mscal(uint16_t immediate)
 {
     if (!m_vu1) return;
+    uint32_t old_tops = m_state.tops;
+    if (m_state.double_buffer_toggle)
+    {
+        m_state.tops = m_state.base;
+        m_state.double_buffer_toggle = false;
+    }
+    else
+    {
+        m_state.tops = m_state.base + m_state.ofst;
+        m_state.double_buffer_toggle = true;
+    }
+    if (m_vu1)
+    {
+        m_vu1->state().vif1_tops = old_tops;
+        m_vu1->state().vif1_itops = m_state.itops;
+        m_vu1->state().vif1_base = m_state.base;
+        m_vu1->state().vif1_ofst = m_state.ofst;
+    }
     static std::atomic<uint32_t> mscal_log{0};
     uint32_t ml = mscal_log.fetch_add(1, std::memory_order_relaxed);
     uint16_t final_pc = immediate;
     if (const char *ov = getenv("HALOGEN_VU1_MSCAL_OFFSET"))
         final_pc = uint16_t(immediate + uint16_t(atoi(ov)));
     if (ml < 5)
-        fprintf(stderr, "[vif1-mscal] kick_qw=%u (final=%u)\n", immediate, final_pc);
+        fprintf(stderr, "[vif1-mscal] kick_qw=%u (final=%u) top=%u tops=%u base=%u ofst=%u\n",
+                immediate, final_pc, old_tops, m_state.tops, m_state.base, m_state.ofst);
     m_vu1->kick(final_pc);
 }
 

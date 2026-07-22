@@ -235,6 +235,8 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             write_xyzw(Ft, cur);
             return;
         }
+        case 0x19: m_state.vf[Ft].f[0] = m_state.p_reg; return;
+        case 0x1A: m_state.vi[It] = uint16_t(m_state.vif1_tops); return;
         case 0x1B: do_xgkick(m_state.vi[Is]); return;
         default: return;
         }
@@ -283,6 +285,7 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             write_xyzw(Ft, val);
             return;
         }
+        case 0x1A: m_state.vi[It] = uint16_t(m_state.vif1_itops); return;
         default: return;
         }
     }
