@@ -117,6 +117,8 @@ void VU1Interpreter::execute_lower(uint32_t insn)
 
     if (sub == 0x3C)
     {
+        uint32_t Fsf = f(insn, 22, 21);
+        uint32_t Ftf = f(insn, 24, 23);
         switch (sub10)
         {
         case 0x0B: m_state.vf[Ft] = m_state.vf[Fs]; return;
@@ -129,17 +131,22 @@ void VU1Interpreter::execute_lower(uint32_t insn)
         }
         case 0x0D:
         {
-            m_state.q_reg = m_state.vf[Fs].f[dest ? __builtin_ctz(dest) : 0]
-                          / m_state.vf[Ft].f[dest ? __builtin_ctz(dest) : 0];
+            float fs_v = m_state.vf[Fs].f[Fsf];
+            float ft_v = m_state.vf[Ft].f[Ftf];
+            if (ft_v == 0.0f)
+                m_state.q_reg = (fs_v == 0.0f) ? 0.0f : (fs_v < 0.0f ? -1e30f : 1e30f);
+            else
+                m_state.q_reg = fs_v / ft_v;
             return;
         }
-        case 0x0E: m_state.vi[It] = uint16_t(m_state.vf[Fs].u[0] & 0xFFFF); return;
+        case 0x0E: m_state.vi[It] = uint16_t(m_state.vf[Fs].u[Fsf] & 0xFFFF); return;
         case 0x17: do_xgkick(m_state.vi[Is]); return;
         default: return;
         }
     }
     if (sub == 0x3D)
     {
+        uint32_t Ftf = f(insn, 24, 23);
         switch (sub10)
         {
         case 0x0B:
@@ -159,12 +166,20 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             m_state.vi[It] = uint16_t(addr + 1);
             return;
         }
-        case 0x0E: m_state.vf[Ft].u[0] = uint32_t(m_state.vi[Is]) & 0xFFFF; return;
+        case 0x0E:
+        {
+            float ft_v = m_state.vf[Ft].f[Ftf];
+            m_state.q_reg = std::sqrt(std::fabs(ft_v));
+            return;
+        }
+        case 0x0F: m_state.vf[Ft].u[0] = uint32_t(m_state.vi[Is]) & 0xFFFF; return;
         default: return;
         }
     }
     if (sub == 0x3E)
     {
+        uint32_t Fsf = f(insn, 22, 21);
+        uint32_t Ftf = f(insn, 24, 23);
         switch (sub10)
         {
         case 0x0D:
@@ -172,6 +187,14 @@ void VU1Interpreter::execute_lower(uint32_t insn)
             uint32_t addr = m_state.vi[Is] - 1;
             std::memcpy(&m_state.vf[Ft], m_state.data + ((addr * 16u) & 0x3FF0u), 16);
             m_state.vi[Is] = uint16_t(addr);
+            return;
+        }
+        case 0x0E:
+        {
+            float fs_v = m_state.vf[Fs].f[Fsf];
+            float ft_v = m_state.vf[Ft].f[Ftf];
+            float sq = std::sqrt(std::fabs(ft_v));
+            m_state.q_reg = (sq == 0.0f) ? (fs_v < 0.0f ? -1e30f : 1e30f) : fs_v / sq;
             return;
         }
         case 0x0F:
