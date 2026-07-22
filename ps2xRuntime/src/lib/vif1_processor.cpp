@@ -146,18 +146,17 @@ uint32_t VIF1Processor::handle_mpg(uint16_t immediate, uint16_t num, const uint8
 uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t num, const uint8_t *payload, uint32_t remaining)
 {
     static const uint8_t gsize_table[16] = {
-        4, 2, 1, 0,
-        8, 4, 2, 0,
-        12, 6, 3, 0,
+        4, 2, 1, 2,
+        8, 4, 2, 2,
+        12, 6, 3, 2,
         16, 8, 4, 2,
     };
     uint32_t vn = (cmd >> 2) & 0x3;
     uint32_t vl = cmd & 0x3;
     uint32_t bytes_per_elem = gsize_table[cmd & 0x0F];
-    if (bytes_per_elem == 0) return 0;
     uint32_t comps = vn + 1;
     uint32_t bytes_per_comp = bytes_per_elem / comps;
-    if (vl == 3 && vn == 3) { comps = 1; bytes_per_comp = 2; }
+    if (vl == 3) { comps = 1; bytes_per_comp = 2; }
 
     uint32_t wl = m_state.cycle_wl ? m_state.cycle_wl : 4;
     uint32_t cl = m_state.cycle_cl ? m_state.cycle_cl : 4;
@@ -199,7 +198,20 @@ uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t 
                 uint8_t elem_bytes[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
                 uint32_t src_off = i * bytes_per_elem;
                 if (src_off + bytes_per_elem > total_bytes) break;
-                for (uint32_t c = 0; c < comps; ++c)
+                if (vl == 3)
+                {
+                    uint16_t px;
+                    std::memcpy(&px, payload + src_off, 2);
+                    uint32_t r = (px & 0x1F) << 3;
+                    uint32_t g = ((px >> 5) & 0x1F) << 3;
+                    uint32_t b = ((px >> 10) & 0x1F) << 3;
+                    uint32_t a = ((px >> 15) & 0x1) << 7;
+                    std::memcpy(elem_bytes + 0, &r, 4);
+                    std::memcpy(elem_bytes + 4, &g, 4);
+                    std::memcpy(elem_bytes + 8, &b, 4);
+                    std::memcpy(elem_bytes + 12, &a, 4);
+                }
+                else for (uint32_t c = 0; c < comps; ++c)
                 {
                     const uint8_t *sp = payload + src_off + c * bytes_per_comp;
                     if (vl == 0)
