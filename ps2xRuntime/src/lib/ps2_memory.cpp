@@ -635,6 +635,28 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
 {
     m_ioRegisters[address] = value;
 
+    if (address >= 0x11008000u && address < 0x11010000u)
+    {
+        uint32_t off = address - 0x11008000u;
+        auto *code = g_vu1.state().code;
+        auto *data = g_vu1.state().data;
+        if (off < 0x4000u && code)
+        {
+            std::memcpy(code + off, &value, 4);
+        }
+        else if (off < 0x8000u && data)
+        {
+            std::memcpy(data + (off - 0x4000u), &value, 4);
+        }
+        static std::atomic<uint32_t> vu1mem_log{0};
+        uint32_t vl = vu1mem_log.fetch_add(1, std::memory_order_relaxed);
+        if (vl < 10)
+            fprintf(stderr, "[vu1-mmio] write32 addr=0x%08x val=0x%08x (%s off=0x%x)\n",
+                    address, value, off < 0x4000u ? "code" : "data",
+                    off < 0x4000u ? off : off - 0x4000u);
+        return true;
+    }
+
     if (address >= 0x12000000u && address < 0x12002000u)
     {
         uint32_t off = address - 0x12000000u;

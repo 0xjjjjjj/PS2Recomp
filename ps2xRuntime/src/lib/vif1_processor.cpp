@@ -72,8 +72,14 @@ uint32_t VIF1Processor::handle_vifcode(uint32_t vifcode, const uint8_t *payload,
     case 0x10: case 0x11: case 0x13: // FLUSHE / FLUSH / FLUSHA
         return 0;
     case 0x14: // MSCAL
+    {
+        static std::atomic<uint32_t> mscal_raw_log{0};
+        uint32_t ml = mscal_raw_log.fetch_add(1, std::memory_order_relaxed);
+        if (ml < 5)
+            fprintf(stderr, "[vif1-mscal-raw] vifcode=0x%08x immediate=%u\n", vifcode, immediate);
         handle_mscal(immediate);
         return 0;
+    }
     case 0x15: // MSCALF
         handle_mscal(immediate);
         return 0;
@@ -126,6 +132,10 @@ uint32_t VIF1Processor::handle_mpg(uint16_t immediate, uint16_t num, const uint8
             uint32_t copy = bytes;
             if (dest_off + copy > 0x4000u) copy = 0x4000u - dest_off;
             std::memcpy(code + dest_off, payload, copy);
+            static std::atomic<uint32_t> mpg_log{0};
+            uint32_t ml = mpg_log.fetch_add(1, std::memory_order_relaxed);
+            if (ml < 30)
+                fprintf(stderr, "[vif1-mpg] dest_qw=%u bytes=%u num=%u\n", dest_qw, copy, num);
         }
     }
     return bytes;
@@ -216,6 +226,10 @@ uint32_t VIF1Processor::handle_direct(uint16_t immediate, const uint8_t *payload
 void VIF1Processor::handle_mscal(uint16_t immediate)
 {
     if (!m_vu1) return;
+    static std::atomic<uint32_t> mscal_log{0};
+    uint32_t ml = mscal_log.fetch_add(1, std::memory_order_relaxed);
+    if (ml < 5)
+        fprintf(stderr, "[vif1-mscal] kick_qw=%u\n", immediate);
     m_vu1->kick(immediate);
 }
 
