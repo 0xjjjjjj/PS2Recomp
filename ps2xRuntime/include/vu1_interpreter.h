@@ -66,6 +66,8 @@ public:
 
 private:
     VU1State m_state;
+    uint8_t *m_code_mem = nullptr;
+    uint8_t *m_data_mem = nullptr;
     std::atomic<uint64_t> m_executed{0};
     std::atomic<uint64_t> m_xgkicks{0};
 

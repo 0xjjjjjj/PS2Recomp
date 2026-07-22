@@ -1,0 +1,228 @@
+#include "vif1_processor.h"
+#include "vu1_interpreter.h"
+#include "ps2_stubs.h"
+
+#include <cstdio>
+#include <cstring>
+
+namespace ps2xRuntime {
+
+VIF1Processor::VIF1Processor(VU1Interpreter *vu1) : m_vu1(vu1) { reset(); }
+
+void VIF1Processor::reset()
+{
+    m_state = VIF1ProcessorState{};
+}
+
+void VIF1Processor::process(const uint8_t *data, uint32_t bytes)
+{
+    if (!data || bytes < 4) return;
+    uint32_t pos = 0;
+    while (pos + 4 <= bytes)
+    {
+        uint32_t vifcode;
+        std::memcpy(&vifcode, data + pos, 4);
+        pos += 4;
+
+        uint8_t cmd = (vifcode >> 24) & 0x7F;
+        m_vifcodes_seen.fetch_add(1, std::memory_order_relaxed);
+        m_cmd_hist[cmd].fetch_add(1, std::memory_order_relaxed);
+
+        uint32_t consumed = handle_vifcode(vifcode, data + pos, bytes - pos);
+        pos += consumed;
+
+        uint32_t align_pad = (4u - (pos & 3u)) & 3u;
+        if (pos + align_pad > bytes) break;
+        pos += align_pad;
+    }
+}
+
+uint32_t VIF1Processor::handle_vifcode(uint32_t vifcode, const uint8_t *payload, uint32_t remaining)
+{
+    uint16_t immediate = uint16_t(vifcode & 0xFFFF);
+    uint16_t num = uint16_t((vifcode >> 16) & 0xFF);
+    uint8_t cmd = (vifcode >> 24) & 0x7F;
+    if (num == 0) num = 256;
+
+    switch (cmd)
+    {
+    case 0x00: // NOP
+        return 0;
+    case 0x01: // STCYCL
+        m_state.cycle_cl = immediate & 0xFF;
+        m_state.cycle_wl = (immediate >> 8) & 0xFF;
+        return 0;
+    case 0x02: // OFFSET
+        m_state.ofst = immediate & 0x3FF;
+        return 0;
+    case 0x03: // BASE
+        m_state.base = immediate & 0x3FF;
+        return 0;
+    case 0x04: // ITOP
+        m_state.itops = immediate & 0x3FF;
+        return 0;
+    case 0x05: // STMOD
+        m_state.mode = immediate & 0x3;
+        return 0;
+    case 0x06: // MSKPATH3
+        return 0;
+    case 0x07: // MARK
+        m_state.mark = immediate;
+        return 0;
+    case 0x10: case 0x11: case 0x13: // FLUSHE / FLUSH / FLUSHA
+        return 0;
+    case 0x14: // MSCAL
+        handle_mscal(immediate);
+        return 0;
+    case 0x15: // MSCALF
+        handle_mscal(immediate);
+        return 0;
+    case 0x17: // MSCNT
+        return 0;
+    case 0x20: // STMASK
+    {
+        if (remaining < 4) return remaining;
+        uint32_t m;
+        std::memcpy(&m, payload, 4);
+        m_state.mask = m;
+        return 4;
+    }
+    case 0x30: // STROW
+    {
+        if (remaining < 16) return remaining;
+        std::memcpy(m_state.row, payload, 16);
+        return 16;
+    }
+    case 0x31: // STCOL
+    {
+        if (remaining < 16) return remaining;
+        std::memcpy(m_state.col, payload, 16);
+        return 16;
+    }
+    case 0x4A: // MPG
+        return handle_mpg(immediate, num, payload, remaining);
+    case 0x50: // DIRECT
+        return handle_direct(immediate, payload, remaining, false);
+    case 0x51: // DIRECTHL
+        return handle_direct(immediate, payload, remaining, true);
+    default:
+        if (cmd >= 0x60 && cmd <= 0x7F)
+            return handle_unpack(cmd, immediate, num, payload, remaining);
+        return 0;
+    }
+}
+
+uint32_t VIF1Processor::handle_mpg(uint16_t immediate, uint16_t num, const uint8_t *payload, uint32_t remaining)
+{
+    uint32_t bytes = uint32_t(num) * 8u;
+    if (bytes > remaining) bytes = remaining & ~3u;
+    if (m_vu1)
+    {
+        auto *code = m_vu1->state().code;
+        if (code)
+        {
+            uint32_t dest_qw = immediate;
+            uint32_t dest_off = (dest_qw * 8u) & 0x3FFFu;
+            uint32_t copy = bytes;
+            if (dest_off + copy > 0x4000u) copy = 0x4000u - dest_off;
+            std::memcpy(code + dest_off, payload, copy);
+        }
+    }
+    return bytes;
+}
+
+uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t num, const uint8_t *payload, uint32_t remaining)
+{
+    uint32_t vn = (cmd >> 2) & 0x3;
+    uint32_t vl = cmd & 0x3;
+    uint32_t comp_bytes[4] = {4, 2, 1, 2};
+    uint32_t bytes_per_comp = comp_bytes[vl];
+    uint32_t comps = vn + 1;
+    if (vl == 3 && vn == 3) { comps = 1; bytes_per_comp = 2; }
+    uint32_t bytes_per_elem = comps * bytes_per_comp;
+    uint32_t total_bytes = uint32_t(num) * bytes_per_elem;
+    total_bytes = (total_bytes + 3u) & ~3u;
+    if (total_bytes > remaining) total_bytes = remaining & ~3u;
+
+    if (m_vu1)
+    {
+        auto *dmem = m_vu1->state().data;
+        if (dmem)
+        {
+            uint16_t addr = immediate & 0x3FF;
+            bool flag = (immediate & 0x8000) != 0;
+            uint32_t base_qw = flag ? (m_state.tops + addr) : addr;
+            uint32_t dest_off = (base_qw * 16u) & 0x3FFFu;
+
+            for (uint32_t i = 0; i < num; ++i)
+            {
+                uint8_t elem_bytes[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+                uint32_t src_off = i * bytes_per_elem;
+                if (src_off + bytes_per_elem > total_bytes) break;
+                for (uint32_t c = 0; c < comps; ++c)
+                {
+                    const uint8_t *sp = payload + src_off + c * bytes_per_comp;
+                    if (vl == 0)
+                    {
+                        std::memcpy(elem_bytes + c * 4, sp, 4);
+                    }
+                    else if (vl == 1)
+                    {
+                        int16_t v;
+                        std::memcpy(&v, sp, 2);
+                        int32_t ext = int32_t(v);
+                        std::memcpy(elem_bytes + c * 4, &ext, 4);
+                    }
+                    else if (vl == 2)
+                    {
+                        int8_t v = int8_t(*sp);
+                        int32_t ext = int32_t(v);
+                        std::memcpy(elem_bytes + c * 4, &ext, 4);
+                    }
+                }
+                uint32_t off = (dest_off + i * 16u) & 0x3FF0u;
+                std::memcpy(dmem + off, elem_bytes, 16);
+            }
+        }
+    }
+    return total_bytes;
+}
+
+uint32_t VIF1Processor::handle_direct(uint16_t immediate, const uint8_t *payload, uint32_t remaining, bool /*hl*/)
+{
+    uint32_t qwc = immediate;
+    if (qwc == 0) qwc = 65536;
+    uint32_t bytes = qwc * 16u;
+    if (bytes > remaining) bytes = remaining & ~15u;
+    if (bytes > 0 && ps2_stubs::g_halogenGsTransfer)
+        ps2_stubs::g_halogenGsTransfer(1, payload, bytes);
+    return bytes;
+}
+
+void VIF1Processor::handle_mscal(uint16_t immediate)
+{
+    if (!m_vu1) return;
+    m_vu1->kick(immediate);
+}
+
+void VIF1Processor::dump_cmd_histogram() const
+{
+    const char *names[128] = {};
+    names[0x00] = "NOP";  names[0x01] = "STCYCL"; names[0x02] = "OFFSET"; names[0x03] = "BASE";
+    names[0x04] = "ITOP"; names[0x05] = "STMOD";  names[0x06] = "MSKPATH3"; names[0x07] = "MARK";
+    names[0x10] = "FLUSHE"; names[0x11] = "FLUSH"; names[0x13] = "FLUSHA";
+    names[0x14] = "MSCAL"; names[0x15] = "MSCALF"; names[0x17] = "MSCNT";
+    names[0x20] = "STMASK"; names[0x30] = "STROW"; names[0x31] = "STCOL";
+    names[0x4A] = "MPG";  names[0x50] = "DIRECT"; names[0x51] = "DIRECTHL";
+    for (uint32_t c = 0; c < 128; ++c)
+    {
+        uint64_t n = m_cmd_hist[c].load(std::memory_order_relaxed);
+        if (n == 0) continue;
+        const char *nm = names[c];
+        if (!nm && c >= 0x60 && c <= 0x7F) nm = "UNPACK";
+        if (!nm) nm = "???";
+        fprintf(stderr, "[vif1-hist] CMD=0x%02x %-10s count=%llu\n", c, nm, (unsigned long long)n);
+    }
+}
+
+}

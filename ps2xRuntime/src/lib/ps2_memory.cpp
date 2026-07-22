@@ -1,10 +1,19 @@
 #include "ps2_memory.h"
 #include "ps2_stubs.h"
+#include "vu1_interpreter.h"
+#include "vif1_processor.h"
 #include <iostream>
 #include <cstring>
 #include <stdexcept>
 #include <algorithm>
 #include <string>
+
+namespace
+{
+    ps2xRuntime::VU1Interpreter g_vu1;
+    ps2xRuntime::VIF1Processor g_vif1(&g_vu1);
+    bool g_vu1_wired = false;
+}
 
 namespace
 {
@@ -786,6 +795,19 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     if (ps2_stubs::g_halogenGsTransfer && channelBase == 0x1000A000)
                     {
                         ps2_stubs::g_halogenGsTransfer(2, m_rdram + src, bytes);
+                    }
+                    if (channelBase == 0x10009000)
+                    {
+                        g_vif1.process(m_rdram + src, bytes);
+                        static std::atomic<uint32_t> vifRunCount{0};
+                        uint32_t vc = vifRunCount.fetch_add(1, std::memory_order_relaxed);
+                        if (vc == 30)
+                        {
+                            fprintf(stderr, "[vif1-process] after 30 DMAs: vifcodes=%llu xgkicks=%llu\n",
+                                    (unsigned long long)g_vif1.vifcodes_seen(),
+                                    (unsigned long long)g_vu1.xgkicks_emitted());
+                            g_vif1.dump_cmd_histogram();
+                        }
                     }
                 };
 

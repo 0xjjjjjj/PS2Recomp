@@ -7,8 +7,19 @@
 
 namespace ps2xRuntime {
 
-VU1Interpreter::VU1Interpreter() { reset(); }
-VU1Interpreter::~VU1Interpreter() = default;
+VU1Interpreter::VU1Interpreter()
+{
+    m_code_mem = new uint8_t[16384]();
+    m_data_mem = new uint8_t[16384]();
+    reset();
+    attach_memory(m_code_mem, m_data_mem);
+}
+
+VU1Interpreter::~VU1Interpreter()
+{
+    delete[] m_code_mem;
+    delete[] m_data_mem;
+}
 
 void VU1Interpreter::reset()
 {
