@@ -15,6 +15,7 @@ union VUVec {
 struct VU1State {
     std::array<VUVec, 32> vf{};
     std::array<uint16_t, 16> vi{};
+    VUVec acc{};
 
     uint32_t mac_flags = 0;
     uint32_t status_flags = 0;

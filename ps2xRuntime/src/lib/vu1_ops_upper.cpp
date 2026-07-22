@@ -77,7 +77,7 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
     };
     auto do_bc_madd = [&](float sign) {
         float b = bc_src(vft, bc);
-        for (int c = 0; c < 4; ++c) result.f[c] = vfd.f[c] + sign * (vfs.f[c] * b);
+        for (int c = 0; c < 4; ++c) result.f[c] = m_state.acc.f[c] + sign * (vfs.f[c] * b);
     };
 
     switch (opcode)
@@ -157,7 +157,7 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
     }
     case 0x21:
     {
-        for (int c = 0; c < 4; ++c) result.f[c] = vfd.f[c] + vfs.f[c] * m_state.q_reg;
+        for (int c = 0; c < 4; ++c) result.f[c] = m_state.acc.f[c] + vfs.f[c] * m_state.q_reg;
         break;
     }
     case 0x22:
@@ -167,7 +167,7 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
     }
     case 0x23:
     {
-        for (int c = 0; c < 4; ++c) result.f[c] = vfd.f[c] + vfs.f[c] * m_state.i_reg;
+        for (int c = 0; c < 4; ++c) result.f[c] = m_state.acc.f[c] + vfs.f[c] * m_state.i_reg;
         break;
     }
     case 0x24:
@@ -177,7 +177,7 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
     }
     case 0x25:
     {
-        for (int c = 0; c < 4; ++c) result.f[c] = vfd.f[c] - vfs.f[c] * m_state.q_reg;
+        for (int c = 0; c < 4; ++c) result.f[c] = m_state.acc.f[c] - vfs.f[c] * m_state.q_reg;
         break;
     }
     case 0x26:
@@ -187,14 +187,14 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
     }
     case 0x27:
     {
-        for (int c = 0; c < 4; ++c) result.f[c] = vfd.f[c] - vfs.f[c] * m_state.i_reg;
+        for (int c = 0; c < 4; ++c) result.f[c] = m_state.acc.f[c] - vfs.f[c] * m_state.i_reg;
         break;
     }
     case 0x28:
         for (int c = 0; c < 4; ++c) result.f[c] = vfs.f[c] + vft.f[c];
         break;
     case 0x29:
-        for (int c = 0; c < 4; ++c) result.f[c] = vfd.f[c] + vfs.f[c] * vft.f[c];
+        for (int c = 0; c < 4; ++c) result.f[c] = m_state.acc.f[c] + vfs.f[c] * vft.f[c];
         break;
     case 0x2A:
         for (int c = 0; c < 4; ++c) result.f[c] = vfs.f[c] * vft.f[c];
@@ -206,7 +206,7 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
         for (int c = 0; c < 4; ++c) result.f[c] = vfs.f[c] - vft.f[c];
         break;
     case 0x2D:
-        for (int c = 0; c < 4; ++c) result.f[c] = vfd.f[c] - vfs.f[c] * vft.f[c];
+        for (int c = 0; c < 4; ++c) result.f[c] = m_state.acc.f[c] - vfs.f[c] * vft.f[c];
         break;
     case 0x2E:
     {
@@ -223,46 +223,121 @@ bool VU1Interpreter::execute_upper(uint32_t insn)
     case 0x3E:
     case 0x3F:
     {
-        uint32_t ext = field(insn, 5, 0);
-        if (ext == 0x2F || ext == 0x30) return true;
-        if (ext == 0x3C || ext == 0x3D || ext == 0x3E || ext == 0x3F)
+        uint32_t sub10 = field(insn, 10, 6);
+        uint32_t bcbc = uint32_t(opcode - 0x3C);
+        float bc_val = vft.f[bcbc];
+        VUVec acc_new = m_state.acc;
+        VUVec fs_res = vfs;
+        bool wrote_acc = false;
+        bool wrote_fd = false;
+
+        auto acc_add = [&](float b_val) { for (int c = 0; c < 4; ++c) acc_new.f[c] = vfs.f[c] + b_val; wrote_acc = true; };
+        auto acc_sub = [&](float b_val) { for (int c = 0; c < 4; ++c) acc_new.f[c] = vfs.f[c] - b_val; wrote_acc = true; };
+        auto acc_mul = [&](float b_val) { for (int c = 0; c < 4; ++c) acc_new.f[c] = vfs.f[c] * b_val; wrote_acc = true; };
+        auto acc_madd = [&](float b_val) { for (int c = 0; c < 4; ++c) acc_new.f[c] = m_state.acc.f[c] + vfs.f[c] * b_val; wrote_acc = true; };
+        auto acc_msub = [&](float b_val) { for (int c = 0; c < 4; ++c) acc_new.f[c] = m_state.acc.f[c] - vfs.f[c] * b_val; wrote_acc = true; };
+        auto acc_add_vec = [&]() { for (int c = 0; c < 4; ++c) acc_new.f[c] = vfs.f[c] + vft.f[c]; wrote_acc = true; };
+        auto acc_sub_vec = [&]() { for (int c = 0; c < 4; ++c) acc_new.f[c] = vfs.f[c] - vft.f[c]; wrote_acc = true; };
+        auto acc_mul_vec = [&]() { for (int c = 0; c < 4; ++c) acc_new.f[c] = vfs.f[c] * vft.f[c]; wrote_acc = true; };
+        auto acc_madd_vec = [&]() { for (int c = 0; c < 4; ++c) acc_new.f[c] = m_state.acc.f[c] + vfs.f[c] * vft.f[c]; wrote_acc = true; };
+        auto acc_msub_vec = [&]() { for (int c = 0; c < 4; ++c) acc_new.f[c] = m_state.acc.f[c] - vfs.f[c] * vft.f[c]; wrote_acc = true; };
+
+        switch (sub10)
         {
-            int shift = 0;
-            if (ext == 0x3D) shift = 4;
-            else if (ext == 0x3E) shift = 12;
-            else if (ext == 0x3F) shift = 15;
-            float scale = float(1 << shift);
+        case 0x00: acc_add(bc_val); break;
+        case 0x01: acc_sub(bc_val); break;
+        case 0x02: acc_madd(bc_val); break;
+        case 0x03: acc_msub(bc_val); break;
+        case 0x04:
+        {
+            int shift = (opcode == 0x3C) ? 0 : (opcode == 0x3D) ? 4 : (opcode == 0x3E) ? 12 : 15;
+            float scale = 1.0f / float(1u << shift);
+            for (int c = 0; c < 4; ++c)
+            {
+                int32_t iv;
+                std::memcpy(&iv, &vfs.u[c], 4);
+                fs_res.f[c] = float(iv) * scale;
+            }
+            wrote_fd = true;
+            break;
+        }
+        case 0x05:
+        {
+            int shift = (opcode == 0x3C) ? 0 : (opcode == 0x3D) ? 4 : (opcode == 0x3E) ? 12 : 15;
+            float scale = float(1u << shift);
             for (int c = 0; c < 4; ++c)
             {
                 float v = vfs.f[c] * scale;
                 if (v > 2147483520.0f) v = 2147483520.0f;
                 if (v < -2147483648.0f) v = -2147483648.0f;
                 int32_t iv = int32_t(v);
-                std::memcpy(&result.u[c], &iv, 4);
+                std::memcpy(&fs_res.u[c], &iv, 4);
             }
+            wrote_fd = true;
             break;
         }
-        if (ext == 0x38 || ext == 0x39 || ext == 0x3A || ext == 0x3B)
+        case 0x06: acc_mul(bc_val); break;
+        case 0x07:
+            if (opcode == 0x3C) acc_mul(m_state.q_reg);
+            else if (opcode == 0x3D) { for (int c = 0; c < 4; ++c) fs_res.f[c] = std::fabs(vfs.f[c]); wrote_fd = true; }
+            else if (opcode == 0x3E) acc_mul(m_state.i_reg);
+            else return true;
+            break;
+        case 0x08:
+            if (opcode == 0x3C) acc_add(m_state.q_reg);
+            else if (opcode == 0x3D) acc_madd(m_state.q_reg);
+            else if (opcode == 0x3E) acc_add(m_state.i_reg);
+            else acc_madd(m_state.i_reg);
+            break;
+        case 0x09:
+            if (opcode == 0x3C) acc_sub(m_state.q_reg);
+            else if (opcode == 0x3D) acc_msub(m_state.q_reg);
+            else if (opcode == 0x3E) acc_sub(m_state.i_reg);
+            else acc_msub(m_state.i_reg);
+            break;
+        case 0x0A:
+            if (opcode == 0x3C) acc_add_vec();
+            else if (opcode == 0x3D) acc_madd_vec();
+            else acc_mul_vec();
+            break;
+        case 0x0B:
+            if (opcode == 0x3C) acc_sub_vec();
+            else if (opcode == 0x3D) acc_msub_vec();
+            else if (opcode == 0x3E)
+            {
+                acc_new.f[0] = vfs.f[1] * vft.f[2] - vfs.f[2] * vft.f[1];
+                acc_new.f[1] = vfs.f[2] * vft.f[0] - vfs.f[0] * vft.f[2];
+                acc_new.f[2] = vfs.f[0] * vft.f[1] - vfs.f[1] * vft.f[0];
+                wrote_acc = true;
+            }
+            else return true;
+            break;
+        default:
+            return true;
+        }
+
+        if (wrote_acc)
         {
-            int shift = 0;
-            if (ext == 0x39) shift = 4;
-            else if (ext == 0x3A) shift = 12;
-            else if (ext == 0x3B) shift = 15;
-            float scale = 1.0f / float(1 << shift);
+            const int lane_shift[4] = {3, 2, 1, 0};
+            const uint32_t lane_mask[4] = {8, 4, 2, 1};
+            uint32_t &mac = m_state.mac_flags;
             for (int c = 0; c < 4; ++c)
             {
-                int32_t iv;
-                std::memcpy(&iv, &vfs.u[c], 4);
-                result.f[c] = float(iv) * scale;
+                if (dest_mask & lane_mask[c])
+                {
+                    update_mac_lane(mac, lane_shift[c], acc_new.f[c]);
+                    m_state.acc.f[c] = acc_new.f[c];
+                }
+                else mac &= ~(0x1111u << lane_shift[c]);
             }
-            break;
+            return true;
         }
-        if (ext == 0x2E)
+        if (wrote_fd)
         {
-            for (int c = 0; c < 4; ++c) result.f[c] = std::fabs(vfs.f[c]);
+            result = fs_res;
             break;
         }
-        return false;
+        return true;
     }
     default:
         return false;
