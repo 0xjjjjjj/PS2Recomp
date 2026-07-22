@@ -145,15 +145,19 @@ uint32_t VIF1Processor::handle_mpg(uint16_t immediate, uint16_t num, const uint8
 
 uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t num, const uint8_t *payload, uint32_t remaining)
 {
+    static const uint8_t gsize_table[16] = {
+        4, 2, 1, 0,
+        8, 4, 2, 0,
+        12, 6, 3, 0,
+        16, 8, 4, 2,
+    };
     uint32_t vn = (cmd >> 2) & 0x3;
     uint32_t vl = cmd & 0x3;
+    uint32_t bytes_per_elem = gsize_table[cmd & 0x0F];
+    if (bytes_per_elem == 0) return 0;
     uint32_t comps = vn + 1;
-    uint32_t bytes_per_comp = 0;
-    if (vl == 0) bytes_per_comp = 4;
-    else if (vl == 1) bytes_per_comp = 2;
-    else if (vl == 2) bytes_per_comp = 1;
-    else { comps = 1; bytes_per_comp = 2; }
-    uint32_t bytes_per_elem = comps * bytes_per_comp;
+    uint32_t bytes_per_comp = bytes_per_elem / comps;
+    if (vl == 3 && vn == 3) { comps = 1; bytes_per_comp = 2; }
 
     uint32_t wl = m_state.cycle_wl ? m_state.cycle_wl : 4;
     uint32_t cl = m_state.cycle_cl ? m_state.cycle_cl : 4;
@@ -182,9 +186,14 @@ uint32_t VIF1Processor::handle_unpack(uint8_t cmd, uint16_t immediate, uint16_t 
 
             static std::atomic<uint32_t> unpack_log{0};
             uint32_t ul = unpack_log.fetch_add(1, std::memory_order_relaxed);
-            if (ul < 10)
-                fprintf(stderr, "[vif1-UNPACK] cmd=0x%02x num=%u vn=%u vl=%u -> data qw base=%u\n",
+            if (ul < 60 && (base_qw & 0x3FF) < 100)
+            {
+                fprintf(stderr, "[vif1-UNPACK] cmd=0x%02x num=%u vn=%u vl=%u -> qw=%u first-pl:",
                         cmd, num, vn, vl, (base_qw & 0x3FF));
+                for (int i = 0; i < 16 && uint32_t(i) < total_bytes; ++i)
+                    fprintf(stderr, " %02x", payload[i]);
+                fprintf(stderr, "\n");
+            }
             for (uint32_t i = 0; i < num; ++i)
             {
                 uint8_t elem_bytes[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
