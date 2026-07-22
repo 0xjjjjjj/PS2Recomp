@@ -37,6 +37,19 @@ void VU1Interpreter::kick(uint32_t start_addr_qw)
 {
     if (!m_state.code || !m_state.data) return;
 
+    {
+        static std::atomic<uint32_t> kick_dump{0};
+        uint32_t kd = kick_dump.fetch_add(1, std::memory_order_relaxed);
+        if (kd < 3)
+        {
+            fprintf(stderr, "[vu1-kick#%u] data-mem @qw=1: ", kd);
+            for (int i = 0; i < 32; ++i) fprintf(stderr, "%02x ", m_state.data[16 + i]);
+            fprintf(stderr, "\n[vu1-kick#%u] data-mem @qw=75: ", kd);
+            for (int i = 0; i < 16; ++i) fprintf(stderr, "%02x ", m_state.data[75 * 16 + i]);
+            fprintf(stderr, "\n");
+        }
+    }
+
     static const char *hack_env = std::getenv("HALOGEN_VU1_AUTOXGKICK");
     if (hack_env && *hack_env != '0')
     {
