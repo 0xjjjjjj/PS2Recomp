@@ -167,7 +167,18 @@ void VU1Interpreter::do_xgkick(uint32_t src_qw_addr)
     if (scan > remaining) scan = remaining;
     if (ps2_stubs::g_halogenGsTransfer && scan > 0)
         ps2_stubs::g_halogenGsTransfer(1, pkt, scan);
-    m_xgkicks.fetch_add(1, std::memory_order_relaxed);
+    uint64_t n = m_xgkicks.fetch_add(1, std::memory_order_relaxed);
+    if (n < 5)
+    {
+        fprintf(stderr, "[vu1-xgkick#%llu] src=0x%x bytes=%u first-32:\n  ", (unsigned long long)n, src_qw_addr, scan);
+        uint32_t show = scan < 32 ? scan : 32;
+        for (uint32_t i = 0; i < show; ++i)
+        {
+            fprintf(stderr, "%02x ", pkt[i]);
+            if ((i & 15) == 15) fprintf(stderr, "\n  ");
+        }
+        fprintf(stderr, "\n");
+    }
 }
 
 }
