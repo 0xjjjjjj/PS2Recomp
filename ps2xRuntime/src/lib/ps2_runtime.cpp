@@ -531,8 +531,9 @@ PS2Runtime::PS2Runtime()
     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
     m_guestHeapConfigured = false;
-    m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
-    m_asyncCallbackStackTop = PS2_RAM_SIZE;
+    // halogen: 512KB async stack region below main thread top, 512KB above heap ceiling
+    m_asyncCallbackStackTop = (PS2_RAM_SIZE > 0x80000u) ? (PS2_RAM_SIZE - 0x80000u) : PS2_RAM_SIZE;
+    m_asyncCallbackStackFloor = std::min({kGuestHeapHardLimit, PS2_RAM_SIZE, m_asyncCallbackStackTop > 0x80000u ? m_asyncCallbackStackTop - 0x80000u : 0u});
 }
 
 void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
@@ -928,9 +929,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
     }
     {
         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+        // halogen: 512KB below RAM top for main thread, 512KB below that for async stacks
+        m_asyncCallbackStackTop = (PS2_RAM_SIZE > 0x80000u) ? (PS2_RAM_SIZE - 0x80000u) : PS2_RAM_SIZE;
         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
-        m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
-        m_asyncCallbackStackTop = PS2_RAM_SIZE;
+        const uint32_t asyncCap = m_asyncCallbackStackTop > 0x80000u ? m_asyncCallbackStackTop - 0x80000u : 0u;
+        m_asyncCallbackStackFloor = std::min({std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE, asyncCap});
     }
 
     LoadedModule module;
