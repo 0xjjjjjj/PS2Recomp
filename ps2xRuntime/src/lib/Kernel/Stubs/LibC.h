@@ -1,5 +1,10 @@
 #pragma once
 
+// halogen: strip Windows macro that would rewrite strcasecmp -> _stricmp
+#ifdef strcasecmp
+#undef strcasecmp
+#endif
+
 #include "ps2_stubs.h"
 
 namespace ps2_stubs

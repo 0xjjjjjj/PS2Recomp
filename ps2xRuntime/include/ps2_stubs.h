@@ -1,5 +1,11 @@
 #pragma once
 
+// halogen: MinGW's <cstring> aliases strcasecmp -> _stricmp; strip so our stub keeps its name
+#include <cstring>
+#ifdef strcasecmp
+#undef strcasecmp
+#endif
+
 struct R5900Context;
 class  PS2Runtime;
 
