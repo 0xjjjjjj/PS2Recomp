@@ -375,9 +375,17 @@ namespace ps2_syscalls
 
         using clock = std::chrono::steady_clock;
         auto nextTick = clock::now() + kVblankPeriod;
+        std::fprintf(stderr, "[IRQ-WORKER] started rdram=%p runtime=%p\n", (void*)rdram, (void*)runtime); std::fflush(stderr);
+        uint64_t heartbeat_ticks = 0;
+        auto heartbeat_next = clock::now() + std::chrono::seconds(1);
 
         while (runtime != nullptr && !runtime->isStopRequested())
         {
+            if (clock::now() >= heartbeat_next) {
+                std::fprintf(stderr, "[IRQ-WORKER] heartbeat ticks=%llu stopReq=%d\n", (unsigned long long)heartbeat_ticks, runtime->isStopRequested()?1:0); std::fflush(stderr);
+                heartbeat_next = clock::now() + std::chrono::seconds(1);
+            }
+            ++heartbeat_ticks;
             {
                 std::unique_lock<std::mutex> lock(g_irq_worker_mutex);
                 if (g_irq_worker_cv.wait_until(lock, nextTick, []()
@@ -394,6 +402,19 @@ namespace ps2_syscalls
                 ++ticksToProcess;
                 nextTick += kVblankPeriod;
             }
+            {
+                static std::atomic<int> _zc{0}; static std::atomic<int> _tc{0};
+                if (ticksToProcess == 0) {
+                    int z = ++_zc;
+                    if (z <= 3 || z % 60 == 0) {
+                        auto delta_us = std::chrono::duration_cast<std::chrono::microseconds>(nextTick - now).count();
+                        std::fprintf(stderr, "[IRQ-EARLY] wait_until returned early, now-nextTick=-%lldus (z=%d)\n", (long long)delta_us, z);
+                        std::fflush(stderr);
+                    }
+                } else {
+                    ++_tc;
+                }
+            }
             if (ticksToProcess == 0)
             {
                 continue;
@@ -404,9 +425,11 @@ namespace ps2_syscalls
                 bool reschedulePending = false;
                 uint64_t handoffBaseline = 0u;
                 {
+                    static std::atomic<uint64_t> _sc{0}; uint64_t nc = ++_sc; if (nc<=3 || nc%60==0) { std::fprintf(stderr, "[IRQ-VS] entering scope for tick #%llu\n", (unsigned long long)nc); std::fflush(stderr); }
                     PS2Runtime::GuestExecutionScope guestExecution(runtime);
                     PS2Runtime::DeferredGuestYieldScope deferYield(reschedulePending);
                     const uint64_t tickValue = signalVSyncFlag(rdram, runtime);
+                    if (nc<=3 || nc%60==0) { std::fprintf(stderr, "[IRQ-VS] tick=%llu signalled\n", (unsigned long long)tickValue); std::fflush(stderr); }
                     ps2_stubs::dispatchGsSyncVCallback(rdram, runtime, tickValue);
                     dispatchIntcHandlersForCause(rdram, runtime, kIntcVblankStart);
                     handoffBaseline = runtime->guestExecutionHandoffEpochSnapshot();
