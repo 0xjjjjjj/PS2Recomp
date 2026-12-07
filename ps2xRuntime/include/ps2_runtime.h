@@ -367,6 +367,7 @@ public:
 
     bool replaceFunction(uint32_t address, RecompiledFunction func);
     // TODO remove this later need to update all tests
+    bool replaceFunctionRange(uint32_t startAddress, uint32_t endAddress, RecompiledFunction func);
     bool registerFunction(uint32_t address, RecompiledFunction func);
     RecompiledFunction lookupFunction(uint32_t address);
     bool hasFunction(uint32_t address) const;
@@ -432,6 +433,8 @@ public:
 
     void requestStop();
     bool isStopRequested() const;
+    void setHeadlessNoBlockSema(bool enabled);
+    bool isHeadlessNoBlockSema() const;
 
     uint32_t guestExecutionWaiterCountForTesting() const
     {
@@ -554,6 +557,7 @@ private:
     std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
     std::atomic<bool> m_missingFunctionReported{false};
     std::atomic<bool> m_stopRequested{false};
+    bool m_headlessNoBlockSema = false;
     DebugUiCallback m_debugUiInitCallback = nullptr;
     DebugUiCallback m_debugUiDrawCallback = nullptr;
     DebugUiCallback m_debugUiShutdownCallback = nullptr;

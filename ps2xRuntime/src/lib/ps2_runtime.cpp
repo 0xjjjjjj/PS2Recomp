@@ -14,6 +14,7 @@
 #include "ps2x/iop/iop_subsystem.h"
 
 #include <iostream>
+#include <csignal>
 #include <fstream>
 #include <algorithm>
 #include <array>
@@ -1064,6 +1065,38 @@ bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
     return true;
 }
 
+
+bool PS2Runtime::replaceFunctionRange(uint32_t startAddress, uint32_t endAddress, RecompiledFunction func)
+{
+    uint32_t startSlot = 0u, endSlot = 0u;
+    if (!generatedFunctionTableSlot(startAddress, startSlot))
+    {
+        std::cerr << "[function-table] cannot replace range: start address 0x" << std::hex << startAddress
+                  << " outside generated dense table [0x" << g_ps2RecompiledFunctionTableBase
+                  << ", 0x" << g_ps2RecompiledFunctionTableEnd << ")"
+                  << std::dec << std::endl;
+        return false;
+    }
+    if (!generatedFunctionTableSlot(endAddress, endSlot))
+    {
+        std::cerr << "[function-table] cannot replace range: end address 0x" << std::hex << endAddress
+                  << " outside generated dense table [0x" << g_ps2RecompiledFunctionTableBase
+                  << ", 0x" << g_ps2RecompiledFunctionTableEnd << ")"
+                  << std::dec << std::endl;
+        return false;
+    }
+    if (endSlot < startSlot)
+    {
+        std::cerr << "[function-table] replaceFunctionRange: end slot < start slot for 0x"
+                  << std::hex << startAddress << " - 0x" << endAddress << std::dec << std::endl;
+        return false;
+    }
+    for (uint32_t s = startSlot; s <= endSlot; ++s)
+    {
+        g_ps2RecompiledFunctionTable[s] = func;
+    }
+    return true;
+}
 bool PS2Runtime::registerFunction(uint32_t address, RecompiledFunction func)
 {
     return replaceFunction(address, func);
@@ -1931,11 +1964,32 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
     return top - 0x10u;
 }
 
+// Per-thread signal handler to catch segfaults in the dispatch thread
+static void dispatch_thread_signal_handler(int sig)
+{
+    (void)sig;
+    std::cerr << "[dispatch] FATAL: signal caught in dispatch thread — process aborting" << std::endl;
+    _exit(128 + sig);
+}
+
 void PS2Runtime::dispatchLoop(uint8_t *rdram, R5900Context *ctx)
 {
+    std::cerr << "[dispatch] ENTERING dispatchLoop" << std::endl;
+    // Install signal handler for this thread to catch crashes gracefully
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = dispatch_thread_signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGFPE, &sa, nullptr);
+
     uint32_t lastPc = std::numeric_limits<uint32_t>::max();
     uint32_t samePcCount = 0;
     constexpr uint32_t kSamePcYieldInterval = 0x4000u;
+    uint64_t callCount = 0;
 
     while (!isStopRequested())
     {
@@ -1964,8 +2018,34 @@ void PS2Runtime::dispatchLoop(uint8_t *rdram, R5900Context *ctx)
         m_debugGp.store(static_cast<uint32_t>(_mm_extract_epi32(ctx->r[28], 0)), std::memory_order_relaxed);
 
         RecompiledFunction fn = lookupFunction(pc);
+        if (!fn) {
+            static std::atomic<int> _nl{0}; int _n = ++_nl;
+            if (_n <= 5) {
+                std::cerr << "[dispatch] NO FUNCTION at PC=0x" << std::hex << pc << std::dec << std::endl;
+            }
+        }
         const uint32_t dispatchedPc = pc;
         const uint32_t dispatchedRa = static_cast<uint32_t>(_mm_extract_epi32(ctx->r[31], 0));
+
+        callCount++;
+        if (callCount % 50 == 0) {
+            static uint32_t last_log_pc = 0xFFFFFFFF;
+            static int same_pc_count = 0;
+            if (pc != last_log_pc) {
+                if (same_pc_count > 1000) {
+                    std::cerr << "[dispatch] PC changed from 0x" << std::hex << last_log_pc 
+                              << " to 0x" << pc << std::dec << " (was stuck " << same_pc_count << " calls)" << std::endl;
+                }
+                last_log_pc = pc;
+                same_pc_count = 0;
+            } else {
+                same_pc_count++;
+            }
+            if (same_pc_count <= 3 || same_pc_count % 50 == 0) {
+                std::cerr << "[dispatch] call#" << callCount << " PC=0x" << std::hex << pc 
+                          << " (stuck=" << same_pc_count << ")" << std::dec << std::endl;
+            }
+        }
 
         uint64_t handoffBaseline = 0u;
         {
@@ -2352,6 +2432,15 @@ bool PS2Runtime::isStopRequested() const
     return m_stopRequested.load(std::memory_order_relaxed);
 }
 
+
+void PS2Runtime::setHeadlessNoBlockSema(bool enabled)
+{
+    m_headlessNoBlockSema = enabled;
+}
+bool PS2Runtime::isHeadlessNoBlockSema() const
+{
+    return m_headlessNoBlockSema;
+}
 void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
 {
     raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);

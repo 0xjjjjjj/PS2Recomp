@@ -1285,11 +1285,17 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
     return true;
 }
 
+static std::atomic<uint32_t> s_gs_pkt_count{0};
 void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     if (!data || sizeBytes < 16 || !m_vram)
         return;
+    
+    uint32_t pktIdx = s_gs_pkt_count.fetch_add(1, std::memory_order_relaxed);
+    if (pktIdx == 0 || pktIdx % 500 == 0) {
+        std::cerr << "[GS] GIF packet #" << pktIdx << " size=" << sizeBytes << std::endl;
+    }
 
     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
         return;

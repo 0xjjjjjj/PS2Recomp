@@ -284,13 +284,30 @@ namespace ps2_syscalls
     void WaitSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         int sid = static_cast<int>(getRegU32(ctx, 4));
+
+        // In headless mode, don't block on semaphores — just return success immediately.
+        // Check BEFORE lookup so even unknown semaphore IDs are handled gracefully.
+        if (runtime && runtime->isHeadlessNoBlockSema())
+        {
+            auto _sema = lookupSemaInfo(sid);
+            static std::atomic<int> _wc{0}; int _n = ++_wc;
+            if (_n <= 5 || _n % 20 == 0) {
+                std::cerr << "[WaitSema:headless] sid=" << sid << std::endl;
+            }
+            // Auto-signal so polling loops make progress
+            if (_sema) {
+                _sema->count = 1;
+            }
+            setReturnS32(ctx, sid);
+            return;
+        }
+
         auto sema = lookupSemaInfo(sid);
         if (!sema)
         {
             setReturnS32(ctx, KE_UNKNOWN_SEMID);
             return;
         }
-
         auto info = ensureCurrentThreadInfo(ctx);
         throwIfTerminated(info);
 
