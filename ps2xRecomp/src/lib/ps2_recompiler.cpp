@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <cctype>
 #include <condition_variable>
+#include <cstring>
 #include <exception>
 #include <mutex>
 #include <queue>
@@ -101,10 +102,10 @@ namespace ps2recomp
         void writeCombinedOutputPreamble(std::ostream &output)
         {
             output << "#include <stdexcept>\n";
-            output << "#include \"ps2_recompiled_functions.h\"\n\n";
+            output << "#include <ps2_recompiled_functions.h>\n\n";
             output << "#include \"ps2_runtime_macros.h\"\n";
             output << "#include \"ps2_runtime.h\"\n";
-            output << "#include \"ps2_recompiled_stubs.h\"\n";
+            output << "#include <ps2_recompiled_stubs.h>\n";
             output << "#include \"ps2_syscalls.h\"\n";
             output << "#include \"ps2_stubs.h\"\n";
             output << "#ifdef _DEBUG\n";
@@ -287,7 +288,8 @@ namespace ps2recomp
             std::unordered_map<uint32_t, std::vector<Instruction>> &decodedFunctions,
             const std::vector<Section> &sections,
             CodeGenerator *codeGenerator,
-            const std::function<bool(Function &)> &decodeExternalFunction)
+            const std::function<bool(Function &)> &decodeExternalFunction,
+            const std::unordered_set<uint32_t> &seedEntryAddresses = {})
         {
             std::unordered_set<uint32_t> existingStarts;
             for (const auto &function : functions)
@@ -309,6 +311,19 @@ namespace ps2recomp
                     }
                 }
                 return false;
+            };
+
+            auto executableSectionEnd = [&](uint32_t address) -> std::optional<uint32_t>
+            {
+                for (const auto &section : sections)
+                {
+                    if (!section.isCode || address < section.address || address >= section.address + section.size)
+                    {
+                        continue;
+                    }
+                    return section.address + section.size;
+                }
+                return std::nullopt;
             };
 
             auto isSimpleReturnThunkStart = [](const Instruction &inst) -> bool
@@ -395,6 +410,14 @@ namespace ps2recomp
                     pendingEntries.push_back(pending);
                     pendingStarts.insert(target);
                 };
+
+                if (stats.passCount == 1u)
+                {
+                    for (uint32_t target : seedEntryAddresses)
+                    {
+                        queuePendingEntry(target);
+                    }
+                }
 
                 for (const auto &function : functions)
                 {
@@ -533,13 +556,24 @@ namespace ps2recomp
                     }
                     else
                     {
-                        auto nextStartOpt = findNextBoundaryStart(target);
-                        if (!nextStartOpt.has_value() || nextStartOpt.value() <= target)
+                        const auto sectionEndOpt = executableSectionEnd(target);
+                        if (!sectionEndOpt.has_value())
                         {
                             continue;
                         }
 
-                        entryFunction.end = nextStartOpt.value();
+                        uint32_t entryEnd = sectionEndOpt.value();
+                        auto nextStartOpt = findNextBoundaryStart(target);
+                        if (nextStartOpt.has_value() && nextStartOpt.value() < entryEnd)
+                        {
+                            entryEnd = nextStartOpt.value();
+                        }
+                        if (entryEnd <= target)
+                        {
+                            continue;
+                        }
+
+                        entryFunction.end = entryEnd;
                         if (!decodeExternalFunction(entryFunction))
                         {
                             continue;
@@ -724,6 +758,120 @@ namespace ps2recomp
 
             return reslicedCount;
         }
+
+        size_t collectInternalEntryTargetsImpl(
+            const std::vector<Function> &functions,
+            const std::unordered_map<uint32_t, std::vector<Instruction>> &decodedFunctions,
+            const std::unordered_set<uint32_t> &entryAddresses,
+            std::unordered_map<uint32_t, std::vector<uint32_t>> &targetsByOwner)
+        {
+            std::unordered_set<uint32_t> functionStarts;
+            functionStarts.reserve(functions.size());
+            for (const auto &function : functions)
+            {
+                functionStarts.insert(function.start);
+            }
+
+            size_t addedCount = 0u;
+            for (uint32_t entryAddress : entryAddresses)
+            {
+                if (functionStarts.contains(entryAddress))
+                {
+                    continue;
+                }
+
+                const Function *owner = nullptr;
+                for (const auto &function : functions)
+                {
+                    if (!function.isRecompiled || function.isStub || function.isSkipped ||
+                        entryAddress <= function.start || entryAddress >= function.end)
+                    {
+                        continue;
+                    }
+
+                    const auto decodedIt = decodedFunctions.find(function.start);
+                    if (decodedIt == decodedFunctions.end())
+                    {
+                        continue;
+                    }
+
+                    const bool containsInstruction = std::any_of(decodedIt->second.begin(), decodedIt->second.end(), [entryAddress](const Instruction &instruction)
+                                                                 { return instruction.address == entryAddress; });
+                    if (!containsInstruction)
+                    {
+                        continue;
+                    }
+
+                    if (!owner || function.start > owner->start)
+                    {
+                        owner = &function;
+                    }
+                }
+
+                if (!owner)
+                {
+                    continue;
+                }
+
+                auto &targets = targetsByOwner[owner->start];
+                if (std::find(targets.begin(), targets.end(), entryAddress) == targets.end())
+                {
+                    targets.push_back(entryAddress);
+                    ++addedCount;
+                }
+            }
+
+            return addedCount;
+        }
+    }
+
+    // Every instruction that follows an unconditional transfer and its delay slot starts a block no
+    // fallthrough reaches, which is where a routine the function map missed begins (leaf handlers
+    // named only by data tables). Registering those as resume entries lets jalr/jr land on them
+    // through the owning function instead of leaving the thread dormant on a missing target.
+    size_t collectPostTransferEntryTargetsImpl(
+        const std::vector<Function> &functions,
+        const std::unordered_map<uint32_t, std::vector<Instruction>> &decodedFunctions,
+        std::unordered_map<uint32_t, std::vector<uint32_t>> &targetsByOwner)
+    {
+        const auto isUnconditionalTransfer = [](const Instruction &inst)
+        {
+            if (!inst.hasDelaySlot)
+                return false;
+            const bool jumpRegister = inst.opcode == OPCODE_SPECIAL && inst.function == SPECIAL_JR;
+            const bool jumpAbsolute = inst.opcode == OPCODE_J;
+            const bool branchAlways = inst.opcode == OPCODE_BEQ && inst.rs == 0u && inst.rt == 0u;
+            return jumpRegister || jumpAbsolute || branchAlways;
+        };
+
+        size_t addedCount = 0u;
+        for (const auto &function : functions)
+        {
+            if (!function.isRecompiled || function.isStub || function.isSkipped)
+                continue;
+            const auto decodedIt = decodedFunctions.find(function.start);
+            if (decodedIt == decodedFunctions.end())
+                continue;
+            const auto &instructions = decodedIt->second;
+            std::vector<uint32_t> *targets = nullptr;
+            for (size_t i = 0; i + 2 < instructions.size(); ++i)
+            {
+                if (!isUnconditionalTransfer(instructions[i]))
+                    continue;
+                const Instruction &candidate = instructions[i + 2];
+                // Padding between functions is zero words; a routine never starts with one.
+                if (candidate.raw == 0u || candidate.address == function.start)
+                    continue;
+                if (!targets)
+                    targets = &targetsByOwner[function.start];
+                if (std::find(targets->begin(), targets->end(), candidate.address) == targets->end())
+                {
+                    targets->push_back(candidate.address);
+                    ++addedCount;
+                }
+            }
+        }
+        return addedCount;
     }
 
     PS2Recompiler::PS2Recompiler(const std::string &configPath)
@@ -750,6 +898,8 @@ namespace ps2recomp
             m_stubFunctions.clear();
             m_stubFunctionStarts.clear();
             m_stubHandlerBindingsByStart.clear();
+            m_entryPointHintStarts.clear();
+            m_correctnessCriticalFunctionStarts.clear();
 
             for (const auto &name : m_config.skipFunctions)
             {
@@ -790,6 +940,14 @@ namespace ps2recomp
                     }
                 }
             }
+            for (const auto &hint : m_config.entryPointHints)
+            {
+                const FunctionSelector selector = parseFunctionSelector(hint);
+                if (selector.start.has_value())
+                {
+                    m_entryPointHintStarts.insert(*selector.start);
+                }
+            }
 
             m_reporter.progress("parsing ELF");
             m_elfParser = std::make_unique<ElfParser>(m_config.inputPath);
@@ -809,6 +967,7 @@ namespace ps2recomp
             m_symbols = m_elfParser->extractSymbols();
             m_sections = m_elfParser->getSections();
             m_relocations = m_elfParser->getRelocations();
+            collectCorrectnessCriticalFunctionStarts();
 
             if (m_functions.empty())
             {
@@ -937,24 +1096,113 @@ namespace ps2recomp
 
             size_t processedCount = 0;
             size_t failedCount = 0;
+            size_t correctnessCriticalFailureCount = 0;
+
+            for (uint32_t initializerStart : m_correctnessCriticalFunctionStarts)
+            {
+                const auto functionIt = std::find_if(
+                    m_functions.begin(), m_functions.end(),
+                    [initializerStart](const Function &function)
+                    { return function.start == initializerStart; });
+                if (functionIt == m_functions.end())
+                {
+                    const auto bindingIt = m_stubHandlerBindingsByStart.find(initializerStart);
+                    if (bindingIt != m_stubHandlerBindingsByStart.end() &&
+                        resolveStubTarget(bindingIt->second) != StubTarget::Unknown)
+                    {
+                        Function manualInitializer{};
+                        manualInitializer.name = "manual_initializer_" + bindingIt->second;
+                        manualInitializer.start = initializerStart;
+                        manualInitializer.end = initializerStart + 4u;
+                        m_functions.push_back(std::move(manualInitializer));
+                        m_reporter.info(
+                            "correctness-critical",
+                            "Synthesized initializer entry for resolved handler '" +
+                                bindingIt->second + "'");
+                        continue;
+                    }
+
+                    ++correctnessCriticalFailureCount;
+                    m_reporter.recordCorrectnessCriticalFailure();
+                    m_reporter.errorAt(
+                        "correctness-critical",
+                        ".ctors/.init_array",
+                        initializerStart,
+                        "Initializer table target has no discovered guest function or manual handler");
+                }
+            }
+
+            // A configured stub whose routine was never discovered (e.g. only reached by a tail-call J)
+            // would otherwise get no wrapper, and any branch to it hits an unregistered address at runtime.
+            for (const auto &[stubStart, handlerName] : m_stubHandlerBindingsByStart)
+            {
+                if (resolveStubTarget(handlerName) == StubTarget::Unknown)
+                {
+                    continue;
+                }
+                // Only recompiled guest code can already reach this address; a stubbed owner emits none.
+                const bool covered = std::any_of(
+                    m_functions.begin(), m_functions.end(),
+                    [&](const Function &function)
+                    {
+                        return stubStart >= function.start &&
+                               stubStart < std::max(function.end, function.start + 4u) &&
+                               (function.start == stubStart || !isStubFunction(function));
+                    });
+                if (covered)
+                {
+                    continue;
+                }
+                Function stubEntry{};
+                stubEntry.name = handlerName;
+                stubEntry.start = stubStart;
+                stubEntry.end = stubStart + 4u;
+                m_functions.push_back(std::move(stubEntry));
+                m_reporter.info("stub", "Synthesized entry for undiscovered stub '" + handlerName + "'");
+            }
+
             for (auto &function : m_functions)
             {
                 m_reporter.recordFunctionProcessed();
+                const bool correctnessCritical = isCorrectnessCriticalFunction(function);
 
                 if (isStubFunction(function))
                 {
-                    function.isStub = true;
-                    function.isSkipped = false;
-                    m_reporter.recordFunctionStubbed();
-                    continue;
+                    if (hasResolvedStubHandler(function))
+                    {
+                        function.isStub = true;
+                        function.isSkipped = false;
+                        m_reporter.recordFunctionStubbed();
+                        continue;
+                    }
+
+                    if (correctnessCritical)
+                    {
+                        m_reporter.recordCorrectnessCriticalGuestFallback();
+                    }
+                    m_reporter.warningAt(
+                        "stub",
+                        function.name,
+                        function.start,
+                        "Configured stub has no runtime handler; recompiling the original guest function");
                 }
 
                 if (shouldSkipFunction(function))
                 {
-                    function.isSkipped = true;
-                    function.isStub = false;
-                    m_reporter.recordFunctionSkipped();
-                    continue;
+                    if (!correctnessCritical)
+                    {
+                        function.isSkipped = true;
+                        function.isStub = false;
+                        m_reporter.recordFunctionSkipped();
+                        continue;
+                    }
+
+                    m_reporter.recordCorrectnessCriticalGuestFallback();
+                    m_reporter.warningAt(
+                        "correctness-critical",
+                        function.name,
+                        function.start,
+                        "Initializer skip ignored; recompiling the original guest function");
                 }
 
                 if (!decodeFunction(function))
@@ -962,11 +1210,26 @@ namespace ps2recomp
                     ++failedCount;
                     m_reporter.recordDecodeFailure();
                     m_reporter.recordFunctionSkipped();
-                    m_reporter.warningAt("decode", function.name, function.start, "Skipping function due decode failure");
                     function.isSkipped = true;
+                    if (correctnessCritical)
+                    {
+                        ++correctnessCriticalFailureCount;
+                        m_reporter.recordCorrectnessCriticalFailure();
+                        m_reporter.errorAt(
+                            "correctness-critical",
+                            function.name,
+                            function.start,
+                            "Initializer could not be recompiled and has no resolved manual handler");
+                    }
+                    else
+                    {
+                        m_reporter.warningAt("decode", function.name, function.start, "Skipping function due decode failure");
+                    }
                     continue;
                 }
 
+                function.isStub = false;
+                function.isSkipped = false;
                 function.isRecompiled = true;
                 m_reporter.recordFunctionRecompiled();
 #if _DEBUG
@@ -992,7 +1255,7 @@ namespace ps2recomp
             }
 
             m_reporter.progress("recompilation pass completed");
-            return true;
+            return correctnessCriticalFailureCount == 0u;
         }
         catch (const std::exception &e)
         {
@@ -1078,7 +1341,7 @@ namespace ps2recomp
                     stub << "#ifdef _DEBUG\n";
                     stub << "    PS_LOG_ENTRY(\"" << generatedName << "\");\n";
                     stub << "#endif\n";
-                    stub << "    const uint32_t __entryPc = ctx->pc;\n"
+                    stub << "    ctx->pc = getRegU32(ctx, 31);\n"
                          << "    ";
 
                     if (function.isSkipped)
@@ -1115,12 +1378,7 @@ namespace ps2recomp
                         }
                     }
 
-                    stub << "\n"
-                         << "    if (ctx->pc == __entryPc)\n"
-                         << "    {\n"
-                         << "        ctx->pc = getRegU32(ctx, 31);\n"
-                         << "    }\n"
-                         << "}";
+                    stub << "\n}";
                     m_generatedStubs[function.start] = stub.str();
                 }
             }
@@ -1722,6 +1980,63 @@ namespace ps2recomp
             return;
         }
 
+        std::unordered_set<uint32_t> guestFallbackEntryAddresses = m_entryPointHintStarts;
+        for (uint32_t address : m_stubFunctionStarts)
+        {
+            const auto bindingIt = m_stubHandlerBindingsByStart.find(address);
+            if (bindingIt == m_stubHandlerBindingsByStart.end() ||
+                resolveStubTarget(bindingIt->second) == StubTarget::Unknown)
+            {
+                guestFallbackEntryAddresses.insert(address);
+            }
+        }
+
+        // Prefer the existing wrapper when a configured entry lies inside a
+        // decoded function. If Ghidra/analyzer omitted the whole routine,
+        // synthesize a standalone guest function bounded by the next known
+        // function instead of leaving a valid executable target unregistered.
+        collectInternalEntryTargetsImpl(m_functions, m_decodedFunctions, guestFallbackEntryAddresses, m_resumeEntryTargetsByOwner);
+
+        std::unordered_set<uint32_t> coveredEntryAddresses;
+        coveredEntryAddresses.reserve(m_functions.size() + guestFallbackEntryAddresses.size());
+        for (const auto &function : m_functions)
+        {
+            coveredEntryAddresses.insert(function.start);
+        }
+        for (const auto &[owner, targets] : m_resumeEntryTargetsByOwner)
+        {
+            coveredEntryAddresses.insert(targets.begin(), targets.end());
+        }
+
+        std::unordered_set<uint32_t> standaloneEntryAddresses;
+        for (uint32_t address : guestFallbackEntryAddresses)
+        {
+            if (!coveredEntryAddresses.contains(address))
+            {
+                standaloneEntryAddresses.insert(address);
+            }
+        }
+
+        if (!standaloneEntryAddresses.empty())
+        {
+            const EntryDiscoveryStats configuredStats = discoverAdditionalEntryPointsImpl(
+                m_functions,
+                m_decodedFunctions,
+                m_sections,
+                nullptr,
+                [this](Function &function)
+                { return decodeFunction(function); },
+                standaloneEntryAddresses);
+            if (configuredStats.discoveredCount > 0u)
+            {
+                m_reporter.recordAdditionalEntryPoints(configuredStats.discoveredCount);
+                std::ostringstream msg;
+                msg << "synthesized " << configuredStats.discoveredCount
+                    << " standalone configured guest entry point(s)";
+                m_reporter.progress(msg.str());
+            }
+        }
+
         auto findContainingFunction = [&](uint32_t address) -> const Function *
         {
             const Function *best = nullptr;
@@ -1765,6 +2080,38 @@ namespace ps2recomp
             return best;
         };
 
+        // Ghidra exports standalone code blocks (static initializers, thunks, ...) as entry_* labels. Only entry_*
+        // blocks nested inside a real function are synthetic wrappers; standalone ones need their own resume
+        // points, otherwise a thread switched out inside a call from them cannot be resumed.
+        std::vector<std::pair<uint32_t, uint32_t>> ownerRanges;
+        for (const auto &function : m_functions)
+        {
+            if (function.isRecompiled && !function.isStub && !function.isSkipped &&
+                !isEntryFunctionName(function.name) && function.end > function.start)
+            {
+                ownerRanges.emplace_back(function.start, function.end);
+            }
+        }
+        std::sort(ownerRanges.begin(), ownerRanges.end());
+        uint32_t maxEnd = 0u;
+        std::vector<uint32_t> prefixMaxEnd;
+        prefixMaxEnd.reserve(ownerRanges.size());
+        for (const auto &range : ownerRanges)
+        {
+            maxEnd = std::max(maxEnd, range.second);
+            prefixMaxEnd.push_back(maxEnd);
+        }
+        auto nestedInRealFunction = [&](uint32_t address) -> bool
+        {
+            auto it = std::upper_bound(ownerRanges.begin(), ownerRanges.end(), std::make_pair(address, UINT32_MAX));
+            if (it == ownerRanges.begin())
+            {
+                return false;
+            }
+            const size_t idx = static_cast<size_t>(std::distance(ownerRanges.begin(), it)) - 1u;
+            return prefixMaxEnd[idx] > address;
+        };
+
         for (const auto &function : m_functions)
         {
             if (!function.isRecompiled || function.isStub || function.isSkipped)
@@ -1772,7 +2119,7 @@ namespace ps2recomp
                 continue;
             }
 
-            if (isEntryFunctionName(function.name))
+            if (isEntryFunctionName(function.name) && nestedInRealFunction(function.start))
             {
                 continue;
             }
@@ -1813,6 +2160,15 @@ namespace ps2recomp
             }
         }
 
+        const size_t postTransferTargets =
+            collectPostTransferEntryTargetsImpl(m_functions, m_decodedFunctions, m_resumeEntryTargetsByOwner);
+        if (postTransferTargets > 0u)
+        {
+            std::ostringstream msg;
+            msg << "registered " << postTransferTargets << " block start(s) after unconditional transfers as resume entries";
+            m_reporter.progress(msg.str());
+        }
+
         size_t totalTargets = 0u;
         for (auto it = m_resumeEntryTargetsByOwner.begin(); it != m_resumeEntryTargetsByOwner.end();)
         {
@@ -1851,7 +2207,15 @@ namespace ps2recomp
         uint32_t start = function.start;
         uint32_t end = function.end;
 
-        for (uint32_t address = start; address < end; address += 4)
+        // A branch in the last word still owns the word after it: when the next function starts on that delay
+        // slot, decode it here too so the branch executes the real instruction instead of a NOP.
+        auto endsInBranch = [&](uint32_t address)
+        {
+            return address == end && !instructions.empty() && instructions.back().hasDelaySlot &&
+                   instructions.back().address + 4u == end && m_elfParser->isValidAddress(address);
+        };
+
+        for (uint32_t address = start; address < end || endsInBranch(address); address += 4)
         {
             try
             {
@@ -1964,6 +2328,64 @@ namespace ps2recomp
         return ps2_runtime_calls::isStubName(function.name);
     }
 
+    bool PS2Recompiler::IsCorrectnessCriticalFunctionName(const std::string &name)
+    {
+        static constexpr const char *kPrefixes[] = {
+            "__ct__",
+            "__sinit_",
+            "_GLOBAL__sub_I_",
+            "GLOBAL__sub_I_",
+            "__static_initialization_and_destruction_0",
+            "__do_global_ctors",
+        };
+
+        for (const char *prefix : kPrefixes)
+        {
+            if (name.rfind(prefix, 0u) == 0u)
+                return true;
+        }
+        return false;
+    }
+
+    bool PS2Recompiler::isCorrectnessCriticalFunction(const Function &function) const
+    {
+        return IsCorrectnessCriticalFunctionName(function.name) ||
+               m_correctnessCriticalFunctionStarts.contains(function.start);
+    }
+
+    bool PS2Recompiler::hasResolvedStubHandler(const Function &function) const
+    {
+        std::string handlerName = function.name;
+        const auto bindingIt = m_stubHandlerBindingsByStart.find(function.start);
+        if (bindingIt != m_stubHandlerBindingsByStart.end() && !bindingIt->second.empty())
+            handlerName = bindingIt->second;
+        return resolveStubTarget(handlerName) != StubTarget::Unknown;
+    }
+
+    void PS2Recompiler::collectCorrectnessCriticalFunctionStarts()
+    {
+        m_correctnessCriticalFunctionStarts.clear();
+        for (const Section &section : m_sections)
+        {
+            if (section.name != ".ctors" &&
+                section.name != ".init_array" &&
+                section.name != ".preinit_array")
+            {
+                continue;
+            }
+            if (section.data == nullptr || section.size < sizeof(uint32_t))
+                continue;
+
+            for (uint32_t offset = 0; offset + sizeof(uint32_t) <= section.size; offset += sizeof(uint32_t))
+            {
+                uint32_t target = 0u;
+                std::memcpy(&target, section.data + offset, sizeof(target));
+                if (target != 0u && target != 0xFFFFFFFFu)
+                    m_correctnessCriticalFunctionStarts.insert(target);
+            }
+        }
+    }
+
     bool PS2Recompiler::writeToFile(const std::string &path, const std::string &content)
     {
         std::ofstream file(path);
@@ -2024,12 +2446,12 @@ namespace ps2recomp
         return outputPath;
     }
 
-    std::string PS2Recompiler::clampFilenameLength(const std::string& baseName, const std::string& extension, std::size_t maxLength)
+    std::string PS2Recompiler::clampFilenameLength(const std::string &baseName, const std::string &extension, std::size_t maxLength)
     {
         if (maxLength == 0)
         {
             // Keep this static helper side-effect free; callers validate arguments.
-            //Better go over the limit than create files with an empty path
+            // Better go over the limit than create files with an empty path
             return baseName + extension;
         }
 
@@ -2096,11 +2518,26 @@ namespace ps2recomp
         return stats.discoveredCount;
     }
 
-    size_t PS2Recompiler::ResliceEntryFunctions(
-        std::vector<Function> &functions,
-        std::unordered_map<uint32_t, std::vector<Instruction>> &decodedFunctions)
+    size_t PS2Recompiler::ResliceEntryFunctions(std::vector<Function> &functions, std::unordered_map<uint32_t, std::vector<Instruction>> &decodedFunctions)
     {
         return resliceEntryFunctionsImpl(functions, decodedFunctions);
+    }
+
+    size_t PS2Recompiler::CollectPostTransferEntryTargets(
+        const std::vector<Function> &functions,
+        const std::unordered_map<uint32_t, std::vector<Instruction>> &decodedFunctions,
+        std::unordered_map<uint32_t, std::vector<uint32_t>> &targetsByOwner)
+    {
+        return collectPostTransferEntryTargetsImpl(functions, decodedFunctions, targetsByOwner);
+    }
+
+    size_t PS2Recompiler::CollectInternalEntryTargets(
+        const std::vector<Function> &functions,
+        const std::unordered_map<uint32_t, std::vector<Instruction>> &decodedFunctions,
+        const std::unordered_set<uint32_t> &entryAddresses,
+        std::unordered_map<uint32_t, std::vector<uint32_t>> &targetsByOwner)
+    {
+        return collectInternalEntryTargetsImpl(functions, decodedFunctions, entryAddresses, targetsByOwner);
     }
 
     StubTarget PS2Recompiler::resolveStubTarget(const std::string &name)
@@ -2116,7 +2553,7 @@ namespace ps2recomp
         return StubTarget::Unknown;
     }
 
-    std::string PS2Recompiler::ClampFilenameLength(const std::string& baseName, const std::string& extension, std::size_t maxLength)
+    std::string PS2Recompiler::ClampFilenameLength(const std::string &baseName, const std::string &extension, std::size_t maxLength)
     {
         return clampFilenameLength(baseName, extension, maxLength);
     }

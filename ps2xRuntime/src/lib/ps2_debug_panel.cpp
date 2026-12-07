@@ -2,6 +2,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "ps2_log.h"
+#include "runtime/ee_scheduler.h"
 
 #include <unordered_set>
 #include "Kernel/Syscalls/Helpers/State.h"
@@ -32,39 +33,45 @@
 namespace
 {
 #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
-    const char *threadStatusName(int status)
+    const char *threadStatusName(EeThreadStatus status)
     {
         switch (status)
         {
-        case THS_RUN:
+        case EeThreadStatus::Running:
             return "RUN";
-        case THS_READY:
+        case EeThreadStatus::Ready:
             return "READY";
-        case THS_WAIT:
+        case EeThreadStatus::Waiting:
             return "WAIT";
-        case THS_SUSPEND:
+        case EeThreadStatus::Suspended:
             return "SUSPEND";
-        case THS_WAITSUSPEND:
+        case EeThreadStatus::WaitingSuspended:
             return "WAITSUSP";
-        case THS_DORMANT:
+        case EeThreadStatus::Dormant:
             return "DORMANT";
         default:
             return "?";
         }
     }
 
-    const char *waitTypeName(int waitType)
+    const char *waitTypeName(EeWaitReason waitType)
     {
         switch (waitType)
         {
-        case TSW_NONE:
+        case EeWaitReason::None:
             return "NONE";
-        case TSW_SLEEP:
+        case EeWaitReason::Sleep:
             return "SLEEP";
-        case TSW_SEMA:
+        case EeWaitReason::Semaphore:
             return "SEMA";
-        case TSW_EVENT:
+        case EeWaitReason::EventFlag:
             return "EVENT";
+        case EeWaitReason::VSync:
+            return "VSYNC";
+        case EeWaitReason::External:
+            return "EXTERNAL";
+        case EeWaitReason::Mpeg:
+            return "MPEG";
         default:
             return "?";
         }
@@ -74,7 +81,7 @@ namespace
     {
         for (const ps2x::iop::DebugService &service : snapshot.services)
         {
-            if (std::find(service.sids.begin(), service.sids.end(), sid) !=
+            if (service.active && std::find(service.sids.begin(), service.sids.end(), sid) !=
                 service.sids.end())
             {
                 return service.name;
@@ -692,13 +699,48 @@ namespace
 
     void drawCpuTab(PS2Runtime &runtime, bool showRegisters)
     {
-        const uint32_t pc = runtime.m_debugPc.load(std::memory_order_relaxed);
-        const uint32_t ra = runtime.m_debugRa.load(std::memory_order_relaxed);
-        const uint32_t sp = runtime.m_debugSp.load(std::memory_order_relaxed);
-        const uint32_t gp = runtime.m_debugGp.load(std::memory_order_relaxed);
+        const bool executingGuest = runtime.eeScheduler().isExecutingGuest();
+        const EeKernelSnapshot schedulerSnapshot = runtime.eeScheduler().snapshot();
+        const EeThreadSnapshot *selectedThread = nullptr;
+        if (!executingGuest)
+        {
+            const auto running = std::find_if(schedulerSnapshot.threads.begin(),
+                                              schedulerSnapshot.threads.end(),
+                                              [&](const EeThreadSnapshot &thread)
+                                              { return thread.id == schedulerSnapshot.runningThreadId; });
+            if (running != schedulerSnapshot.threads.end())
+            {
+                selectedThread = &*running;
+            }
+            else
+            {
+                const auto blocked = std::find_if(schedulerSnapshot.threads.begin(),
+                                                  schedulerSnapshot.threads.end(),
+                                                  [](const EeThreadSnapshot &thread)
+                                                  { return thread.status != EeThreadStatus::Dormant; });
+                if (blocked != schedulerSnapshot.threads.end())
+                {
+                    selectedThread = &*blocked;
+                }
+                else if (!schedulerSnapshot.threads.empty())
+                {
+                    selectedThread = &schedulerSnapshot.threads.front();
+                }
+            }
+        }
+
+        const uint32_t pc = selectedThread ? selectedThread->pc : runtime.m_debugPc.load(std::memory_order_relaxed);
+        const uint32_t ra = selectedThread ? selectedThread->ra : runtime.m_debugRa.load(std::memory_order_relaxed);
+        const uint32_t sp = selectedThread ? selectedThread->sp : runtime.m_debugSp.load(std::memory_order_relaxed);
+        const uint32_t gp = selectedThread ? selectedThread->contextGp : runtime.m_debugGp.load(std::memory_order_relaxed);
 
         ImGui::Text("Runtime: %s", runtime.isStopRequested() ? "stop requested" : "running");
-        ImGui::Text("Guest execution waiters: %u", runtime.guestExecutionWaiterCountForTesting());
+        ImGui::Text("EE executor: %s", executingGuest ? "guest" : "scheduler");
+        if (selectedThread)
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(thread %d: %s/%s)", selectedThread->id, threadStatusName(selectedThread->status), waitTypeName(selectedThread->waitReason));
+        }
         ImGui::Separator();
         textHex32("PC", pc);
         ImGui::SameLine();
@@ -756,75 +798,33 @@ namespace
         }
     }
 
-    void drawThreadsTab()
+    void drawThreadsTab(PS2Runtime &runtime)
     {
-        struct ThreadRow
-        {
-            int id = 0;
-            uint32_t entry = 0;
-            uint32_t stack = 0;
-            uint32_t stackSize = 0;
-            uint32_t gp = 0;
-            uint32_t priority = 0;
-            int status = 0;
-            int waitType = 0;
-            int waitId = 0;
-            int currentPriority = 0;
-            int wakeupCount = 0;
-            int suspendCount = 0;
-            uint32_t currentPc = 0u;
-            bool terminated = false;
-        };
-
-        std::vector<ThreadRow> rows;
-        {
-            std::lock_guard<std::mutex> lock(g_thread_map_mutex);
-            rows.reserve(g_threads.size());
-            for (const auto &[id, ptr] : g_threads)
-            {
-                if (!ptr)
-                {
-                    continue;
-                }
-                ThreadRow row{};
-                row.id = id;
-                {
-                    std::lock_guard<std::mutex> threadLock(ptr->m);
-                    row.entry = ptr->entry;
-                    row.stack = ptr->stack;
-                    row.stackSize = ptr->stackSize;
-                    row.gp = ptr->gp;
-                    row.priority = ptr->priority;
-                    row.currentPriority = ptr->currentPriority;
-                    row.status = ptr->status;
-                    row.waitType = ptr->waitType;
-                    row.waitId = ptr->waitId;
-                    row.wakeupCount = ptr->wakeupCount;
-                    row.suspendCount = ptr->suspendCount;
-                }
-                row.currentPc = ptr->currentPc.load(std::memory_order_relaxed);
-                row.terminated = ptr->terminated.load(std::memory_order_relaxed);
-                rows.push_back(row);
-            }
-        }
-
-        ImGui::Text("Threads: %zu activeThreads=%d", rows.size(), g_activeThreads.load(std::memory_order_relaxed));
-        if (ImGui::BeginTable("threads", 12, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 320)))
+        const EeKernelSnapshot snapshot = runtime.eeScheduler().snapshot();
+        ImGui::Text("Threads: %zu running=%d", snapshot.threads.size(), snapshot.runningThreadId);
+        ImGui::Text("EE cycle: %llu  slice end: %llu  next event: %llu",
+                    static_cast<unsigned long long>(snapshot.eeCycle),
+                    static_cast<unsigned long long>(snapshot.sliceEndCycle),
+                    static_cast<unsigned long long>(snapshot.nextEventCycle));
+        if (ImGui::BeginTable("threads", 15, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 320)))
         {
             ImGui::TableSetupColumn("ID");
             ImGui::TableSetupColumn("Status");
             ImGui::TableSetupColumn("Wait");
             ImGui::TableSetupColumn("WaitId");
             ImGui::TableSetupColumn("PC");
+            ImGui::TableSetupColumn("RA");
+            ImGui::TableSetupColumn("SP");
+            ImGui::TableSetupColumn("Ctx GP");
             ImGui::TableSetupColumn("Entry");
             ImGui::TableSetupColumn("Stack");
             ImGui::TableSetupColumn("GP");
             ImGui::TableSetupColumn("Prio");
             ImGui::TableSetupColumn("Wake");
             ImGui::TableSetupColumn("Susp");
-            ImGui::TableSetupColumn("Term");
+            ImGui::TableSetupColumn("Inv");
             ImGui::TableHeadersRow();
-            for (const ThreadRow &row : rows)
+            for (const EeThreadSnapshot &row : snapshot.threads)
             {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -832,11 +832,17 @@ namespace
                 ImGui::TableNextColumn();
                 ImGui::Text("%s", threadStatusName(row.status));
                 ImGui::TableNextColumn();
-                ImGui::Text("%s", waitTypeName(row.waitType));
+                ImGui::Text("%s", waitTypeName(row.waitReason));
                 ImGui::TableNextColumn();
                 ImGui::Text("%d", row.waitId);
                 ImGui::TableNextColumn();
-                ImGui::Text("0x%08X", row.currentPc);
+                ImGui::Text("0x%08X", row.pc);
+                ImGui::TableNextColumn();
+                ImGui::Text("0x%08X", row.ra);
+                ImGui::TableNextColumn();
+                ImGui::Text("0x%08X", row.sp);
+                ImGui::TableNextColumn();
+                ImGui::Text("0x%08X", row.contextGp);
                 ImGui::TableNextColumn();
                 ImGui::Text("0x%08X", row.entry);
                 ImGui::TableNextColumn();
@@ -844,23 +850,23 @@ namespace
                 ImGui::TableNextColumn();
                 ImGui::Text("0x%08X", row.gp);
                 ImGui::TableNextColumn();
-                ImGui::Text("%d/%u", row.currentPriority, row.priority);
+                ImGui::Text("%d/%d", row.currentPriority, row.initialPriority);
                 ImGui::TableNextColumn();
-                ImGui::Text("%d", row.wakeupCount);
+                ImGui::Text("%u", row.wakeupCount);
                 ImGui::TableNextColumn();
                 ImGui::Text("%d", row.suspendCount);
                 ImGui::TableNextColumn();
-                ImGui::Text("%u", row.terminated ? 1u : 0u);
+                ImGui::Text("%u", row.invocationDepth);
             }
             ImGui::EndTable();
         }
     }
 
-    void drawKernelTab()
+    void drawKernelTab(PS2Runtime &runtime)
     {
+        const EeKernelSnapshot snapshot = runtime.eeScheduler().snapshot();
         ImGui::SeparatorText("Semaphores");
         {
-            std::lock_guard<std::mutex> lock(g_sema_map_mutex);
             if (ImGui::BeginTable("semas", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable))
             {
                 ImGui::TableSetupColumn("ID");
@@ -871,26 +877,23 @@ namespace
                 ImGui::TableSetupColumn("Attr");
                 ImGui::TableSetupColumn("Deleted");
                 ImGui::TableHeadersRow();
-                for (const auto &[id, sema] : g_semas)
+                for (const EeSemaphoreSnapshot &sema : snapshot.semaphores)
                 {
-                    if (!sema)
-                        continue;
-                    std::lock_guard<std::mutex> semaLock(sema->m);
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", id);
+                    ImGui::Text("%d", sema.id);
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", sema->count);
+                    ImGui::Text("%d", sema.count);
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", sema->maxCount);
+                    ImGui::Text("%d", sema.maxCount);
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", sema->initCount);
+                    ImGui::Text("-");
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", sema->waiters);
+                    ImGui::Text("%u", sema.waiters);
                     ImGui::TableNextColumn();
-                    ImGui::Text("0x%08X", sema->attr);
+                    ImGui::Text("-");
                     ImGui::TableNextColumn();
-                    ImGui::Text("%u", sema->deleted ? 1u : 0u);
+                    ImGui::Text("0");
                 }
                 ImGui::EndTable();
             }
@@ -898,7 +901,6 @@ namespace
 
         ImGui::SeparatorText("Event flags");
         {
-            std::lock_guard<std::mutex> lock(g_event_flag_map_mutex);
             if (ImGui::BeginTable("evf", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable))
             {
                 ImGui::TableSetupColumn("ID");
@@ -908,24 +910,21 @@ namespace
                 ImGui::TableSetupColumn("Attr");
                 ImGui::TableSetupColumn("Deleted");
                 ImGui::TableHeadersRow();
-                for (const auto &[id, evf] : g_eventFlags)
+                for (const EeEventFlagSnapshot &evf : snapshot.eventFlags)
                 {
-                    if (!evf)
-                        continue;
-                    std::lock_guard<std::mutex> evfLock(evf->m);
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", id);
+                    ImGui::Text("%d", evf.id);
                     ImGui::TableNextColumn();
-                    ImGui::Text("0x%08X", evf->bits);
+                    ImGui::Text("0x%08X", evf.bits);
                     ImGui::TableNextColumn();
-                    ImGui::Text("0x%08X", evf->initBits);
+                    ImGui::Text("0x%08X", evf.initBits);
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", evf->waiters);
+                    ImGui::Text("%u", evf.waiters);
                     ImGui::TableNextColumn();
-                    ImGui::Text("0x%08X", evf->attr);
+                    ImGui::Text("0x%08X", evf.attr);
                     ImGui::TableNextColumn();
-                    ImGui::Text("%u", evf->deleted ? 1u : 0u);
+                    ImGui::Text("0");
                 }
                 ImGui::EndTable();
             }
@@ -1068,22 +1067,10 @@ namespace
         }
 
         ImGui::SeparatorText("ps2xIOP HLE services");
-        ImGui::Text("Profile: %s  provider: %s",
-                    iopSnapshot.activeProfile.empty()
-                        ? "<core only>"
-                        : iopSnapshot.activeProfile.c_str(),
-                    iopSnapshot.activeProvider.empty()
-                        ? "builtin"
-                        : iopSnapshot.activeProvider.c_str());
-
-        if (ImGui::BeginTable("iop_hle_services",
-                              5,
-                              ImGuiTableFlags_Borders |
-                                  ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_Resizable))
+        if (ImGui::BeginTable("iop_hle_services", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable))
         {
             ImGui::TableSetupColumn("Service");
-            ImGui::TableSetupColumn("Layer");
+            ImGui::TableSetupColumn("Active");
             ImGui::TableSetupColumn("SID");
             ImGui::TableSetupColumn("EE server");
             ImGui::TableSetupColumn("Metrics");
@@ -1096,7 +1083,7 @@ namespace
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(service.name.c_str());
                     ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(service.profileSpecific ? "profile" : "core");
+                    ImGui::TextUnformatted(service.active ? "yes" : "no");
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted("-");
                     ImGui::TableNextColumn();
@@ -1112,7 +1099,7 @@ namespace
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(service.name.c_str());
                     ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(service.profileSpecific ? "profile" : "core");
+                    ImGui::TextUnformatted(service.active ? "yes" : "no");
                     ImGui::TableNextColumn();
                     ImGui::Text("0x%08X", sid);
                     ImGui::TableNextColumn();
@@ -1809,27 +1796,25 @@ namespace
         struct FdRow
         {
             int fd = 0;
-            FILE *file = nullptr;
+            std::string device;
+            std::string path;
         };
 
         std::vector<FdRow> fds;
+        for (const PS2VfsDescriptorInfo &descriptor : runtime.vfs().descriptors())
         {
-            std::lock_guard<std::mutex> lock(g_fd_mutex);
-            fds.reserve(g_fileDescriptors.size());
-            for (const auto &[fd, file] : g_fileDescriptors)
-            {
-                fds.push_back(FdRow{fd, file});
-            }
+            fds.push_back({descriptor.descriptor, descriptor.device, descriptor.path});
         }
         std::sort(fds.begin(), fds.end(), [](const FdRow &a, const FdRow &b)
                   { return a.fd < b.fd; });
 
         ImGui::SeparatorText("FileIO descriptors");
-        ImGui::Text("Open host FILE* descriptors: %zu", fds.size());
-        if (ImGui::BeginTable("fileio_fds", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable, ImVec2(0, 90)))
+        ImGui::Text("Open VFS descriptors: %zu", fds.size());
+        if (ImGui::BeginTable("fileio_fds", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable, ImVec2(0, 90)))
         {
             ImGui::TableSetupColumn("FD");
-            ImGui::TableSetupColumn("FILE*");
+            ImGui::TableSetupColumn("Device");
+            ImGui::TableSetupColumn("Path");
             ImGui::TableHeadersRow();
             for (const FdRow &row : fds)
             {
@@ -1837,7 +1822,9 @@ namespace
                 ImGui::TableNextColumn();
                 ImGui::Text("%d", row.fd);
                 ImGui::TableNextColumn();
-                ImGui::Text("%p", static_cast<void *>(row.file));
+                ImGui::TextUnformatted(row.device.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(row.path.c_str());
             }
             ImGui::EndTable();
         }
@@ -2249,12 +2236,12 @@ void PS2DebugPanel::draw(PS2Runtime &runtime)
             }
             if (ImGui::BeginTabItem("Threads"))
             {
-                drawThreadsTab();
+                drawThreadsTab(runtime);
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Kernel"))
             {
-                drawKernelTab();
+                drawKernelTab(runtime);
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("IOP/SIF"))

@@ -10,11 +10,12 @@ set(PS2X_RUNNER_UNITY_BUILD_BATCH_SIZE 32 CACHE STRING "Unity build batch size f
 option(PS2X_ENABLE_RUNNER_PCH "Precompile the heavy runtime headers for ps2EntryRunner" ON)
 option(PS2X_ENABLE_SCCACHE "Use sccache as compiler launcher when available" ON)
 
-option(PS2X_ENABLE_RUNTIME_LOGS "Enable PS2 runtime logs" OFF)
-option(PS2X_ENABLE_AGRESSIVE_LOGS "Enable very verbose/agressive PS2 runtime logs" OFF)
+option(PS2X_ENABLE_RUNTIME_LOGS "Enable PS2 runtime logs" ON)
+option(PS2X_ENABLE_AGRESSIVE_LOGS "Enable very verbose/agressive PS2 runtime logs" ON)
 option(PS2X_ENABLE_IOP_RPC_TRACE "Log unhandled IOP/SIF RPC trace suggestions" ON)
 option(PS2X_STRICT_RETURN_DIAGNOSTICS "Route generated JR $ra returns through runtime branch diagnostics" OFF)
 option(PS2X_SHOW_WINDOWS_CONSOLE "Show a console window for ps2EntryRunner on Windows release builds" ON)
+option(PS2X_ENABLE_DEBUG_UI "Build the desktop runtime debug UI" ON)
 
 if(PS2X_ENABLE_SCCACHE)
     find_program(PS2X_SCCACHE_PROGRAM sccache)
@@ -74,50 +75,19 @@ else()
         set(PLATFORM "Android" CACHE STRING "" FORCE)
     endif()
 
-    # Use pre-built raylib stub if available, otherwise fetch from GitHub
-    if(EXISTS "${CMAKE_SOURCE_DIR}/build-render/raylib-stub/libraylib.a")
-        add_library(raylib STATIC IMPORTED GLOBAL)
-        set_target_properties(raylib PROPERTIES
-            IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/build-render/raylib-stub/libraylib.a"
-            INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/build-render/raylib-stub/include"
-        )
-        message(STATUS "Using raylib stub from ${CMAKE_SOURCE_DIR}/build-render/raylib-stub")
-    else()
-        FetchContent_Declare(
-            raylib
-            GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
-            GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
-            GIT_PROGRESS TRUE
-        )
-        FetchContent_MakeAvailable(raylib)
-    endif()
+    FetchContent_Declare(
+        raylib
+        GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
+        GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
+        GIT_PROGRESS TRUE
+    )
+    FetchContent_MakeAvailable(raylib)
 
-    if(NOT PS2X_IS_ANDROID)
-    # Use pre-built stubs if available (for offline/headless builds), otherwise fetch from GitHub
-    if(EXISTS "${CMAKE_SOURCE_DIR}/build-render/imgui-stub" AND EXISTS "${CMAKE_SOURCE_DIR}/build-render/rlimgui-stub")
-        set(PS2X_IMGUI_SOURCE_DIR "${CMAKE_SOURCE_DIR}/build-render/imgui-stub")
-        set(PS2X_RLIMGUI_SOURCE_DIR "${CMAKE_SOURCE_DIR}/build-render/rlimgui-stub")
-        message(STATUS "Using imgui + rlImGui stubs (offline mode)")
-
-        add_library(imgui STATIC
-            "${PS2X_IMGUI_SOURCE_DIR}/imgui.cpp"
-            "${PS2X_IMGUI_SOURCE_DIR}/imgui_draw.cpp"
-            "${PS2X_IMGUI_SOURCE_DIR}/imgui_tables.cpp"
-            "${PS2X_IMGUI_SOURCE_DIR}/imgui_widgets.cpp"
-            "${PS2X_IMGUI_SOURCE_DIR}/imgui_demo.cpp"
-        )
-        target_include_directories(imgui PUBLIC "${PS2X_IMGUI_SOURCE_DIR}")
-
-        add_library(rlImGui STATIC
-            "${PS2X_RLIMGUI_SOURCE_DIR}/rlImGui.cpp"
-        )
-        target_include_directories(rlImGui PUBLIC "${PS2X_RLIMGUI_SOURCE_DIR}")
-        target_link_libraries(rlImGui PUBLIC raylib imgui)
-    else()
+    if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
         FetchContent_Declare(
             imgui
             GIT_REPOSITORY https://github.com/ocornut/imgui.git
-            GIT_TAG "docking"
+            GIT_TAG "v1.92.7-docking"
             GIT_SHALLOW TRUE
         )
         FetchContent_GetProperties(imgui)
@@ -157,7 +127,6 @@ else()
         target_include_directories(rlImGui PUBLIC "${PS2X_RLIMGUI_SOURCE_DIR}")
         target_link_libraries(rlImGui PUBLIC raylib imgui)
     endif()
-    endif() # NOT PS2X_IS_ANDROID
 endif()
 
 add_library(ps2_host_backend INTERFACE)
@@ -408,15 +377,19 @@ endfunction()
 
 add_library(ps2_runtime STATIC
     src/lib/game_overrides.cpp
-    src/lib/ps2_gif_arbiter.cpp
+    src/lib/gs/ps2_gif_arbiter.cpp
     src/lib/ps2_audio.cpp
     src/lib/ps2_audio_vag.cpp
-    src/lib/ps2_gs_gpu.cpp
-    src/lib/ps2_gs_memory.cpp
-    src/lib/ps2_gs_rasterizer.cpp
+    src/lib/ps2_audio_stream.cpp
+    src/lib/gs/ps2_gs_memory.cpp
+    src/lib/gs/gs_frontend.cpp
+    src/lib/gs/gs_cpu_backend.cpp
     src/lib/ps2_iop_host.cpp
     src/lib/ps2_memory.cpp
+    src/lib/ps2_ipu.cpp
     src/lib/ps2_pad.cpp
+    src/lib/ps2_rom_device.cpp
+    src/lib/ps2_vfs.cpp
     src/lib/ps2_runtime.cpp
     src/lib/ps2_vif1_interpreter.cpp
     src/lib/vu/ps2_vu1_core.cpp
@@ -541,7 +514,7 @@ target_link_libraries(ps2EntryRunner
     ps2_runtime
 )
 
-if(NOT PS2X_IS_VITA AND NOT PS2X_IS_ANDROID)
+if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_VITA AND NOT PS2X_IS_ANDROID)
     target_sources(ps2EntryRunner PRIVATE
         src/lib/ps2_debug_panel.cpp
     )

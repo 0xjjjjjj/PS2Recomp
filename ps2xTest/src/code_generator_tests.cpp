@@ -7,6 +7,7 @@
 #include <fstream>
 #include <regex>
 #include <sstream>
+#include <utility>
 
 using namespace ps2recomp;
 
@@ -143,6 +144,17 @@ static Instruction makeJr(uint32_t address, uint8_t rs)
     return inst;
 }
 
+static Instruction makeSyscall(uint32_t address)
+{
+    Instruction inst{};
+    inst.address = address;
+    inst.opcode = OPCODE_SPECIAL;
+    inst.function = SPECIAL_SYSCALL;
+    inst.hasDelaySlot = false;
+    inst.raw = (OPCODE_SPECIAL << 26) | SPECIAL_SYSCALL;
+    return inst;
+}
+
 static void printGeneratedCode(const std::string& name, const std::string& code)
 {
 #ifdef PRINT_GENERATED_CODE
@@ -156,6 +168,107 @@ void register_code_generator_tests()
 {
     MiniTest::Case("CodeGenerator", [](TestCase &tc)
                    {
+    tc.Run("Generated sources cannot be shadowed by stale local declaration headers", [](TestCase &t) {
+        Function func;
+        func.name = "header_lookup";
+        func.start = 0x8F00;
+        func.end = 0x8F04;
+        func.isRecompiled = true;
+
+        CodeGenerator gen({}, {});
+        gen.setRenamedFunctions({{func.start, "header_lookup_0x8f00"}});
+
+        const std::string generated = gen.generateFunction(func, {makeNop(func.start)}, true);
+        const std::string registration = gen.generateFunctionRegistration({func}, {});
+
+        t.IsTrue(generated.find("#include <ps2_recompiled_functions.h>") != std::string::npos,
+                 "function sources must resolve declarations through the configured include path");
+        t.IsTrue(generated.find("#include <ps2_recompiled_stubs.h>") != std::string::npos,
+                 "function sources must resolve stub declarations through the configured include path");
+        t.IsTrue(registration.find("#include <ps2_recompiled_functions.h>") != std::string::npos,
+                 "the registration source must use the same unambiguous declaration header");
+        t.IsTrue(registration.find("#include <ps2_recompiled_stubs.h>") != std::string::npos,
+                 "the registration source must use the same unambiguous stub header");
+    });
+
+    tc.Run("unsigned integer loads use explicit zero extension", [](TestCase &t) {
+        CodeGenerator gen({}, {});
+        const std::string lbu = gen.translateInstruction(makeIType(0x8F10, OPCODE_LBU, 1, 2, 0x10));
+        const std::string lhu = gen.translateInstruction(makeIType(0x8F14, OPCODE_LHU, 1, 3, 0x12));
+        const std::string lwu = gen.translateInstruction(makeIType(0x8F18, OPCODE_LWU, 1, 4, 0x14));
+
+        t.IsTrue(lbu.find("SET_GPR_ZE32(ctx, 2") != std::string::npos,
+                 "LBU must zero-extend into the low 64-bit scalar lane");
+        t.IsTrue(lhu.find("SET_GPR_ZE32(ctx, 3") != std::string::npos,
+                 "LHU must zero-extend into the low 64-bit scalar lane");
+        t.IsTrue(lwu.find("SET_GPR_ZE32(ctx, 4") != std::string::npos,
+                 "LWU must not sign-extend bit 31 into the allocator bitmap value");
+    });
+
+    tc.Run("SYSCALL publishes its continuation before entering the runtime", [](TestCase &t) {
+        Function func;
+        func.name = "syscall_resume";
+        func.start = 0x9000;
+        func.end = 0x9008;
+        func.isRecompiled = true;
+
+        Instruction syscall{};
+        syscall.address = 0x9000;
+        syscall.opcode = OPCODE_SPECIAL;
+        syscall.function = SPECIAL_SYSCALL;
+        syscall.raw = (0x44u << 6) | SPECIAL_SYSCALL;
+
+        Instruction after = makeNop(0x9004);
+
+        CodeGenerator gen({}, {});
+        const std::string generated = gen.generateFunction(func, {syscall, after}, false);
+        const size_t continuation = generated.find("ctx->pc = 0x9004u;");
+        const size_t dispatch = generated.find("runtime->handleSyscall(rdram, ctx, 0x44u);");
+
+        t.IsTrue(continuation != std::string::npos,
+                 "generated syscall must publish the next guest PC");
+        t.IsTrue(dispatch != std::string::npos,
+                 "generated syscall must still dispatch the encoded syscall");
+        t.IsTrue(continuation < dispatch,
+                 "the continuation PC must be visible before a syscall can transfer to the scheduler");
+    });
+
+    tc.Run("SYSCALL fallthrough is a resumable entry", [](TestCase &t) {
+        Function func;
+        func.name = "syscall_resume_entry";
+        func.start = 0x9100;
+        func.end = 0x9108;
+        func.isRecompiled = true;
+
+        Instruction syscall{};
+        syscall.address = 0x9100;
+        syscall.opcode = OPCODE_SPECIAL;
+        syscall.function = SPECIAL_SYSCALL;
+        syscall.raw = (0x83u << 6) | SPECIAL_SYSCALL;
+
+        Instruction after = makeNop(0x9104);
+        CodeGenerator gen({}, {});
+        CodeGenerator::AnalysisResult analysis =
+            gen.collectInternalBranchTargets(func, {syscall, after});
+
+        t.IsTrue(analysis.resumeEntryPoints.contains(0x9104u),
+                 "a syscall can yield through a guest override, so its fallthrough must be resumable");
+
+        const std::string generated = gen.generateFunction(func, {syscall, after}, false);
+        t.IsTrue(generated.find("case 0x9104u: goto label_9104;") != std::string::npos,
+                 "the owner wrapper must resume directly after the syscall");
+
+        gen.setRenamedFunctions({{0x9100u, "syscall_resume_entry_0x9100"}});
+        gen.setResumeEntryTargets({{0x9100u,
+                                    std::vector<uint32_t>(analysis.resumeEntryPoints.begin(),
+                                                          analysis.resumeEntryPoints.end())}});
+        const std::string registration = gen.generateFunctionRegistration({func}, {});
+        t.IsTrue(registration.find(
+                     "g_ps2RecompiledFunctionTable[1] = syscall_resume_entry_0x9100; // 0x9104") !=
+                     std::string::npos,
+                 "the syscall continuation must register to the owner wrapper");
+    });
+
     tc.Run("R5900 MULT writes rd when rd is non-zero", [](TestCase &t) {
         CodeGenerator gen({}, {});
 
@@ -216,6 +329,21 @@ void register_code_generator_tests()
                  "constant MMIO SW should emit a direct runtime Store32");
         t.IsTrue(generated.find("WRITE32(ADD32(GPR_U32(ctx, 1)") == std::string::npos,
                  "constant MMIO SW should not go through WRITE32 address classification");
+    });
+
+    tc.Run("stale MMIO annotation does not replace the guest effective address", [](TestCase &t) {
+        Instruction store = makeSw(0x1100, 2, 1, 0);
+        store.isMmio = true;
+        store.mmioAddress = 0x10000000u; // A stale analyzer hint; $at still owns the real address.
+
+        CodeGenerator gen({}, {});
+        const std::string generated = gen.translateInstruction(store);
+        printGeneratedCode("stale MMIO annotation does not replace the guest effective address", generated);
+
+        t.IsTrue(generated.find("runtime->Store32(rdram, ctx, ADD32(GPR_U32(ctx, 1), 0), GPR_U32(ctx, 2))") != std::string::npos,
+                 "MMIO annotations should select runtime access without hard-coding a possibly stale address");
+        t.IsTrue(generated.find("0x10000000u") == std::string::npos,
+                 "stale MMIO address should not replace the address calculated by guest registers");
     });
 
     tc.Run("constant RDRAM load and store emit fast memory access", [](TestCase &t) {
@@ -527,6 +655,35 @@ void register_code_generator_tests()
                   "unresolved JALR should not pretend it has a resolved local jump table");
     });
 
+    tc.Run("syscall marks the following instruction as a resume entry", [](TestCase &t) {
+        // Shape of a real SDK syscall wrapper:
+        //   addiu $v1, $zero, <num> ; syscall ; jr $ra ; <delay slot>
+        Function func;
+        func.name = "syscall_wrapper";
+        func.start = 0x4000;
+        func.end = 0x4010;
+        func.isRecompiled = true;
+        func.isStub = false;
+
+        std::vector<Instruction> instructions{
+            makeAddiu(0x4000, 3, 0, 0x83),
+            makeSyscall(0x4004),
+            makeJr(0x4008, 31),
+            makeNop(0x400C),
+        };
+
+        CodeGenerator gen({}, {});
+        CodeGenerator::AnalysisResult analysis = gen.collectInternalBranchTargets(func, instructions);
+
+        // +4, not +8: syscall has no delay slot.
+        t.IsTrue(analysis.resumeEntryPoints.contains(0x4008u),
+                 "syscall should mark the next instruction as resumable");
+        t.IsTrue(analysis.entryPoints.contains(0x4008u),
+                 "syscall resume pc should emit a label in the owner");
+        t.IsFalse(analysis.resumeEntryPoints.contains(0x400Cu),
+                  "syscall must not claim a delay slot it does not have");
+    });
+
     tc.Run("resume entry targets emit a top-level pc switch in the owner wrapper", [](TestCase &t) {
         Function func;
         func.name = "resume_owner";
@@ -575,6 +732,46 @@ void register_code_generator_tests()
                  "resume entry pc should register to the owner wrapper");
         t.IsTrue(registration.find("g_ps2RecompiledFunctionTable[3] = resume_owner_0x7000; // 0x700c") != std::string::npos,
                  "multiple resume pcs should register to the same owner wrapper");
+    });
+
+    tc.Run("configured internal guest handlers register to their owner wrapper", [](TestCase &t) {
+        Function owner;
+        owner.name = "sdk_bootstrap_owner";
+        owner.start = 0x7000;
+        owner.end = 0x7020;
+        owner.isRecompiled = true;
+        owner.isStub = false;
+
+        std::vector<Instruction> instructions{
+            makeNop(0x7000), makeNop(0x7004), makeNop(0x7008), makeNop(0x700C),
+            makeNop(0x7010), makeNop(0x7014), makeNop(0x7018), makeNop(0x701C)};
+        std::vector<Function> functions{owner};
+        std::unordered_map<uint32_t, std::vector<Instruction>> decoded{{owner.start, instructions}};
+        std::unordered_map<uint32_t, std::vector<uint32_t>> targetsByOwner;
+
+        const size_t added = PS2Recompiler::CollectInternalEntryTargets(
+            functions, decoded, {0x7008u, 0x7018u}, targetsByOwner);
+
+        t.IsTrue(added == 2u,
+                 "both address-qualified internal handlers should be promoted");
+        t.IsTrue(targetsByOwner.at(owner.start).size() == 2u,
+                 "both handlers should belong to the containing generated wrapper");
+
+        CodeGenerator gen({}, {});
+        gen.setRenamedFunctions({{owner.start, "sdk_bootstrap_owner_0x7000"}});
+        gen.setResumeEntryTargets(targetsByOwner);
+
+        const std::string generated = gen.generateFunction(owner, instructions, false);
+        const std::string registration = gen.generateFunctionRegistration(functions, {});
+
+        t.IsTrue(generated.find("case 0x7008u: goto label_7008;") != std::string::npos,
+                 "the owner must enter directly at the first installed handler");
+        t.IsTrue(generated.find("case 0x7018u: goto label_7018;") != std::string::npos,
+                 "the owner must enter directly at the second installed handler");
+        t.IsTrue(registration.find("sdk_bootstrap_owner_0x7000; // 0x7008") != std::string::npos,
+                 "the first handler address must dispatch to its owner wrapper");
+        t.IsTrue(registration.find("sdk_bootstrap_owner_0x7000; // 0x7018") != std::string::npos,
+                 "the second handler address must dispatch to its owner wrapper");
     });
 
     tc.Run("external mid-function entry can register to the owner wrapper", [](TestCase &t) {
@@ -823,32 +1020,89 @@ void register_code_generator_tests()
             t.IsTrue(ctc1Code.find("ignored") == std::string::npos, "CTC1 FCR31 should not be ignored");
         });
 
-        tc.Run("VU CReg access uses CFC2/CTC2", [](TestCase &t) {
+        tc.Run("SQRT.S reads its operand from ft", [](TestCase &t) {
             CodeGenerator gen({}, {});
 
-            Instruction cfc2{};
-            cfc2.opcode = OPCODE_COP2;
-            cfc2.rs = COP2_CFC2;
-            cfc2.rt = 2;
-            cfc2.rd = VU0_CR_STATUS;
+            // 0x46160504: sqrt.s $f20, $f22 as the EE encodes it, with the fs field zero.
+            Instruction sqrt{};
+            sqrt.opcode = OPCODE_COP1;
+            sqrt.rs = COP1_S;
+            sqrt.rt = 22;
+            sqrt.rd = 0;
+            sqrt.sa = 20;
+            sqrt.function = COP1_S_SQRT;
 
-            std::string cfc2Code = gen.translateInstruction(cfc2);
-            printGeneratedCode("VU CReg access uses CFC2/CTC2 (CFC2)", cfc2Code);
-            t.IsTrue(cfc2Code.find("SET_GPR_U32(ctx, 2") != std::string::npos, "CFC2 should write to rt");
-            t.IsTrue(cfc2Code.find("ctx->vu0_status") != std::string::npos, "CFC2 STATUS should read vu0_status");
-            t.IsTrue(cfc2Code.find("Unimplemented CFC2 VU CReg") == std::string::npos, "CFC2 should not hit unimplemented CReg path");
+            std::string code = gen.translateInstruction(sqrt);
+            printGeneratedCode("SQRT.S reads its operand from ft", code);
+            t.IsTrue(code.find("ctx->f[20] = FPU_SQRT_S(ctx->f[22])") != std::string::npos,
+                     "SQRT.S should take the square root of ft into fd");
+        });
 
-            Instruction ctc2{};
-            ctc2.opcode = OPCODE_COP2;
-            ctc2.rs = COP2_CTC2;
-            ctc2.rt = 3;
-            ctc2.rd = VU0_CR_ITOP;
+        tc.Run("VU CFC2/CTC2 access VI registers directly", [](TestCase& t)
+            {
+                CodeGenerator gen({}, {});
 
-            std::string ctc2Code = gen.translateInstruction(ctc2);
-            printGeneratedCode("VU CReg access uses CFC2/CTC2 (CTC2)", ctc2Code);
-            t.IsTrue(ctc2Code.find("ctx->vu0_itop") != std::string::npos, "CTC2 ITOP should write vu0_itop");
-            t.IsTrue(ctc2Code.find("GPR_U32(ctx, 3) & 0x3FF") != std::string::npos, "CTC2 ITOP should mask to 10 bits");
-            t.IsTrue(ctc2Code.find("Unimplemented CTC2 VU CReg") == std::string::npos, "CTC2 should not hit unimplemented CReg path");
+                Instruction cfc2{};
+                cfc2.opcode = OPCODE_COP2;
+                cfc2.rs = COP2_CFC2;
+                cfc2.rt = 2;
+                cfc2.rd = 11;
+
+                std::string cfc2Code = gen.translateInstruction(cfc2);
+                printGeneratedCode("VU CFC2/CTC2 access VI registers directly (CFC2)", cfc2Code);
+
+                t.IsTrue(cfc2Code.find("SET_GPR_U32(ctx, 2") != std::string::npos, "CFC2 should write to rt");
+
+                t.IsTrue(cfc2Code.find("ctx->vi[11]") != std::string::npos, "CFC2 VI11 should read VI11");
+
+                t.IsTrue(cfc2Code.find("vu0_cmsar1") == std::string::npos, "CFC2 VI11 must not read CMSAR1");
+
+                t.IsTrue(cfc2Code.find("Unimplemented") == std::string::npos, "CFC2 VI11 should be implemented");
+
+                Instruction ctc2{};
+                ctc2.opcode = OPCODE_COP2;
+                ctc2.rs = COP2_CTC2;
+                ctc2.rt = 3;
+                ctc2.rd = 4;
+
+                std::string ctc2Code = gen.translateInstruction(ctc2);
+                printGeneratedCode("VU CFC2/CTC2 access VI registers directly (CTC2)", ctc2Code);
+
+                t.IsTrue(ctc2Code.find("ctx->vi[4]") != std::string::npos, "CTC2 VI4 should write VI4");
+                t.IsTrue(ctc2Code.find("static_cast<uint16_t>(GPR_U32(ctx, 3))") != std::string::npos, "CTC2 VI4 should store the low 16 bits");
+                t.IsTrue(ctc2Code.find("vu0_i") == std::string::npos, "CTC2 VI4 must not write the I register");
+                t.IsTrue(ctc2Code.find("Unimplemented") == std::string::npos, "CTC2 VI4 should be implemented");
+        });
+
+        tc.Run("VU special control registers use hardware indices", [](TestCase& t)
+            {
+                CodeGenerator gen({}, {});
+
+                Instruction cfc2{};
+                cfc2.opcode = OPCODE_COP2;
+                cfc2.rs = COP2_CFC2;
+                cfc2.rt = 2;
+                cfc2.rd = VU0_CR_STATUS;
+
+                std::string cfc2Code = gen.translateInstruction(cfc2);
+                printGeneratedCode("VU special control registers use hardware indices (STATUS)", cfc2Code);
+
+                t.IsTrue(cfc2Code.find("SET_GPR_U32(ctx, 2") != std::string::npos,"CFC2 should write to rt");
+                t.IsTrue(cfc2Code.find("ctx->vu0_status") != std::string::npos, "CFC2 STATUS should read vu0_status");
+                t.IsTrue(cfc2Code.find("Unimplemented") == std::string::npos,"CFC2 STATUS should be implemented");
+
+                Instruction ctc2{};
+                ctc2.opcode = OPCODE_COP2;
+                ctc2.rs = COP2_CTC2;
+                ctc2.rt = 3;
+                ctc2.rd = VU0_CR_FBRST;
+
+                std::string ctc2Code = gen.translateInstruction(ctc2);
+                printGeneratedCode("VU special control registers use hardware indices (FBRST)", ctc2Code);
+
+                t.IsTrue(ctc2Code.find("ctx->vu0_fbrst") != std::string::npos, "CTC2 register 28 should write FBRST");
+                t.IsTrue(ctc2Code.find("vu0_itop") == std::string::npos, "CTC2 register 28 must not write ITOP");
+                t.IsTrue(ctc2Code.find("Unimplemented") == std::string::npos, "CTC2 FBRST should be implemented");
         });
 
         tc.Run("scalar logical immediates emit low64 operations", [](TestCase &t) {
@@ -974,7 +1228,7 @@ void register_code_generator_tests()
                      "QFSRV should map to PS2_QFSRV with rs/rt ordering");
         });
 
-        tc.Run("PCPYLD and PEXEW use runtime helper macros", [](TestCase &t) {
+        tc.Run("PCPYLD uses runtime helper macro", [](TestCase &t) {
             CodeGenerator gen({}, {});
 
             Instruction pcpyld{};
@@ -989,18 +1243,45 @@ void register_code_generator_tests()
             std::string pcpyldOut = gen.translateInstruction(pcpyld);
             t.IsTrue(pcpyldOut.find("PS2_PCPYLD(GPR_VEC(ctx, 7), GPR_VEC(ctx, 8))") != std::string::npos,
                      "PCPYLD should use PS2_PCPYLD helper");
+        });
 
-            Instruction pexew{};
-            pexew.isMMI = true;
-            pexew.opcode = OPCODE_MMI;
-            pexew.function = MMI_MMI2;
-            pexew.sa = MMI2_PEXEW;
-            pexew.rd = 9;
-            pexew.rs = 10;
+        tc.Run("Unary MMI permutations read their source from rt", [](TestCase &t) {
+            CodeGenerator gen({}, {});
 
-            std::string pexewOut = gen.translateInstruction(pexew);
-            t.IsTrue(pexewOut.find("PS2_PEXEW(GPR_VEC(ctx, 10))") != std::string::npos,
-                     "PEXEW should use PS2_PEXEW helper");
+            struct UnaryMmiCase
+            {
+                const char *name;
+                uint8_t function;
+                uint8_t subfunction;
+            };
+
+            const std::vector<UnaryMmiCase> cases = {
+                {"PEXEH", MMI_MMI2, MMI2_PEXEH},
+                {"PREVH", MMI_MMI2, MMI2_PREVH},
+                {"PEXEW", MMI_MMI2, MMI2_PEXEW},
+                {"PROT3W", MMI_MMI2, MMI2_PROT3W},
+                {"PEXCH", MMI_MMI3, MMI3_PEXCH},
+                {"PCPYH", MMI_MMI3, MMI3_PCPYH},
+                {"PEXCW", MMI_MMI3, MMI3_PEXCW},
+            };
+
+            for (const UnaryMmiCase &item : cases)
+            {
+                Instruction inst{};
+                inst.isMMI = true;
+                inst.opcode = OPCODE_MMI;
+                inst.function = item.function;
+                inst.sa = item.subfunction;
+                inst.rd = 3;
+                inst.rs = 4;
+                inst.rt = 5;
+
+                const std::string out = gen.translateInstruction(inst);
+                t.IsTrue(out.find("GPR_VEC(ctx, 5)") != std::string::npos,
+                         std::string(item.name) + " should read its source from rt");
+                t.IsTrue(out.find("GPR_VEC(ctx, 4)") == std::string::npos,
+                         std::string(item.name) + " should not read its source from rs");
+            }
         });
 
         tc.Run("VU0 macro mappings cover all S1/S2 enums", [](TestCase &t) {
@@ -1095,6 +1376,70 @@ void register_code_generator_tests()
             t.IsTrue(out.find("ctx->vu0_vf[25]") == std::string::npos, "S1 q/i must not use rs(format) as register index");
         });
 
+        tc.Run("VU0 destination MADD and MSUB forms preserve ACC", [](TestCase &t) {
+            Instruction inst{};
+            inst.rt = 7;
+            inst.rd = 11;
+            inst.sa = 3;
+            inst.function = 0;
+            inst.vectorInfo.vectorField = 0xE;
+
+            CodeGenerator gen({}, {});
+            const std::vector<std::pair<const char *, std::string>> emitted = {
+                {"MADD field", gen.translateVU_VMADD_Field(inst)},
+                {"MADD", gen.translateVU_VMADD(inst)},
+                {"MADDq", gen.translateVU_VMADDq(inst)},
+                {"MADDi", gen.translateVU_VMADDi(inst)},
+                {"MSUB field", gen.translateVU_VMSUB_Field(inst)},
+                {"MSUB", gen.translateVU_VMSUB(inst)},
+                {"MSUBq", gen.translateVU_VMSUBq(inst)},
+                {"MSUBi", gen.translateVU_VMSUBi(inst)},
+                {"OPMSUB", gen.translateVU_VOPMSUB(inst)},
+            };
+
+            for (const auto &[name, code] : emitted)
+            {
+                const std::string message =
+                    std::string(name) + " writes VF and must not overwrite ACC";
+                t.IsTrue(code.find("ctx->vu0_acc = res") == std::string::npos,
+                         message.c_str());
+                t.IsTrue(code.find("PS2_VADD(ctx->vu0_acc") != std::string::npos ||
+                             code.find("PS2_VSUB(ctx->vu0_acc") != std::string::npos,
+                         (std::string(name) + " must still read ACC").c_str());
+            }
+
+            const std::string madda = gen.translateVU_VMADDA(inst);
+            t.IsTrue(madda.find("ctx->vu0_acc =") != std::string::npos,
+                     "MADDA must continue writing ACC");
+        });
+
+        tc.Run("VU0 OPMULA and OPMSUB use cross-product lane permutations", [](TestCase &t) {
+            Instruction inst{};
+            inst.rt = 7;
+            inst.rd = 11;
+            inst.sa = 3;
+            inst.vectorInfo.vectorField = 0xE;
+
+            CodeGenerator gen({}, {});
+            const std::string opmula = gen.translateVU_VOPMULA(inst);
+            const std::string opmsub = gen.translateVU_VOPMSUB(inst);
+
+            for (const std::string *code : {&opmula, &opmsub})
+            {
+                t.IsTrue(code->find("_MM_SHUFFLE(3,0,2,1)") != std::string::npos,
+                         "OPM source Fs must be permuted to y,z,x");
+                t.IsTrue(code->find("_MM_SHUFFLE(3,1,0,2)") != std::string::npos,
+                         "OPM source Ft must be permuted to z,x,y");
+                t.IsTrue(code->find("PS2_VMUL(fs_yzx, ft_zxy)") != std::string::npos,
+                         "OPM product must use the permuted operands");
+            }
+
+            t.IsTrue(opmula.find("ctx->vu0_acc =") != std::string::npos,
+                     "OPMULA must write the permuted product to ACC");
+            t.IsTrue(opmsub.find("ctx->vu0_acc = res") == std::string::npos,
+                     "OPMSUB must preserve ACC after producing the cross product");
+        });
+
         tc.Run("VU0 S2 vector ops use rd as source and rt as destination", [](TestCase &t) {
             Instruction inst{};
             inst.opcode = OPCODE_COP2;
@@ -1172,6 +1517,35 @@ void register_code_generator_tests()
                      "JAL should identify itself as a direct call");
             t.IsTrue(generated.find("0xA000u, 0xA008u") != std::string::npos,
                      "JAL should pass call-site and fallthrough PCs to the runtime helper");
+        });
+
+        tc.Run("JAL to a resolved syscall publishes fallthrough before the handler", [](TestCase &t) {
+            Function func;
+            func.name = "jal_syscall_resume";
+            func.start = 0xA040;
+            func.end = 0xA048;
+            func.isRecompiled = true;
+
+            Symbol target;
+            target.name = "GetThreadId";
+            target.address = 0xB040;
+            target.isFunction = true;
+
+            CodeGenerator gen({target}, {});
+            gen.setRelocationCallNames({{0xA040u, "GetThreadId"}});
+            const std::string generated = gen.generateFunction(
+                func, {makeJal(0xA040, 0xB040), makeNop(0xA044)}, false);
+            const size_t continuation = generated.find("ctx->pc = 0xA048u;");
+            const size_t handler = generated.find("ps2_syscalls::GetThreadId(rdram, ctx, runtime);");
+
+            t.IsTrue(continuation != std::string::npos,
+                     "a resolved HLE JAL should publish its fallthrough PC");
+            t.IsTrue(handler != std::string::npos,
+                     "the resolved syscall handler should still be called directly");
+            t.IsTrue(continuation < handler,
+                     "the fallthrough must be restart-safe before a blocking HLE handler runs");
+            t.IsTrue(generated.find("__entryPc") == std::string::npos,
+                     "resolved HLE calls must not retain the unchanged-PC compatibility guard");
         });
 
         tc.Run("trailing JAL without decoded delay slot still emits call flow", [](TestCase &t) {
@@ -1317,8 +1691,8 @@ void register_code_generator_tests()
                      "mid-function backward loop head should be re-enterable after returning to the dispatcher");
             t.IsTrue(generated.find("ctx->pc = 0x1104u;") != std::string::npos,
                      "backward internal branch should preserve the loop target in ctx->pc");
-            t.IsTrue(generated.find("if (runtime->shouldPreemptGuestExecution()) {") != std::string::npos,
-                     "backward internal branch should consult the runtime preemption policy before re-entering the loop");
+            t.IsTrue(generated.find("if (runtime->eeCheckpointDue()) {") != std::string::npos,
+                     "backward internal branch should consult the EE event checkpoint before re-entering the loop");
             t.IsTrue(generated.find("return;") != std::string::npos,
                      "backward internal branch should return to the dispatcher when the runtime preemption policy requests it");
             t.IsTrue(generated.find("runtime->cooperativeGuestYield();") == std::string::npos,
@@ -1361,6 +1735,34 @@ void register_code_generator_tests()
  
             t.IsTrue(generated.find("SET_GPR_S32(ctx, 7,") != std::string::npos, "delay slot should be translated");
             t.IsTrue(generated.find("if (branch_taken_0x1200)") != std::string::npos, "should generate branch_taken variable and if for likely branch");
+        });
+
+        tc.Run("sign branches compare the full 64-bit register", [](TestCase &t) {
+            // libmpeg polls IPU_CMD with ld and bgezl; a 32-bit test reads DATA bit 31 as BUSY.
+            const auto conditionFor = [](uint8_t opcode, uint8_t rt) {
+                Function func;
+                func.name = "sign_branch";
+                func.start = 0x1300;
+                func.end = 0x1310;
+                func.isRecompiled = true;
+                func.isStub = false;
+
+                Instruction br{};
+                br.address = 0x1300;
+                br.opcode = opcode;
+                br.rs = 17;
+                br.rt = rt;
+                br.simmediate = 1;
+                br.isBranch = true;
+                br.hasDelaySlot = true;
+
+                CodeGenerator gen({}, {});
+                return gen.generateFunction(func, {br, makeNop(0x1304), makeNop(0x1308)}, false);
+            };
+            t.IsTrue(conditionFor(OPCODE_REGIMM, REGIMM_BGEZL).find("GPR_S64(ctx, 17) >= 0") != std::string::npos, "bgezl should test 64 bits");
+            t.IsTrue(conditionFor(OPCODE_REGIMM, REGIMM_BLTZ).find("GPR_S64(ctx, 17) < 0") != std::string::npos, "bltz should test 64 bits");
+            t.IsTrue(conditionFor(OPCODE_BLEZ, 0).find("GPR_S64(ctx, 17) <= 0") != std::string::npos, "blez should test 64 bits");
+            t.IsTrue(conditionFor(OPCODE_BGTZ, 0).find("GPR_S64(ctx, 17) > 0") != std::string::npos, "bgtz should test 64 bits");
         });
 
         tc.Run("JR $31 returns through dynamic target without broad local switch", [](TestCase &t) {
@@ -1464,6 +1866,136 @@ void register_code_generator_tests()
                      "unresolved JR should hand the dynamic target back through ctx->pc");
             t.IsTrue(generated.find("PS2Runtime::GuestBranchKind::IndirectJump") != std::string::npos,
                      "unresolved non-RA JR should use indirect-jump diagnostics");
+        });
+
+        tc.Run("JR jump table bound check far above the table load still resolves", [](TestCase &t) {
+            // Mana Khemia 0x1C1D90: SLTIU on the case index sits ~50 instructions above the table load,
+            // past a long scheduled prologue. Missing it left the JR unresolved, and a case target in the
+            // next function had no entry, so the game stopped when it took that case.
+            constexpr uint32_t tableAddress = 0x00200000u;
+            constexpr uint32_t start = 0x1700u;
+            constexpr uint32_t prologueLength = 60u;
+
+            Function func;
+            func.name = "jr_far_bound_jump_table";
+            func.start = start;
+            func.isRecompiled = true;
+            func.isStub = false;
+
+            std::vector<Instruction> instructions;
+            uint32_t address = start;
+            auto push = [&](Instruction inst)
+            {
+                inst.address = address;
+                address += 4u;
+                instructions.push_back(inst);
+            };
+
+            Instruction index{}; // addiu t4, a1, -4
+            index.opcode = OPCODE_ADDIU;
+            index.rs = 5;
+            index.rt = 12;
+            index.immediate = 0xFFFCu;
+            index.simmediate = 0xFFFFFFFCu;
+            index.modificationInfo.modifiesGPR = true;
+            push(index);
+
+            Instruction bound{}; // sltiu t5, t4, 3
+            bound.opcode = OPCODE_SLTIU;
+            bound.rs = 12;
+            bound.rt = 13;
+            bound.immediate = 3u;
+            bound.simmediate = 3u;
+            bound.modificationInfo.modifiesGPR = true;
+            push(bound);
+
+            for (uint32_t i = 0; i < prologueLength; ++i)
+                push(makeNop(0));
+
+            Instruction lui{}; // lui t6, hi(table)
+            lui.opcode = OPCODE_LUI;
+            lui.rt = 14;
+            lui.immediate = static_cast<uint16_t>(tableAddress >> 16);
+            push(lui);
+
+            Instruction sll{}; // sll t7, t4, 2
+            sll.opcode = OPCODE_SPECIAL;
+            sll.function = SPECIAL_SLL;
+            sll.rd = 15;
+            sll.rt = 12;
+            sll.sa = 2;
+            push(sll);
+
+            Instruction addiu{}; // addiu t6, t6, lo(table)
+            addiu.opcode = OPCODE_ADDIU;
+            addiu.rs = 14;
+            addiu.rt = 14;
+            addiu.immediate = static_cast<uint16_t>(tableAddress & 0xFFFFu);
+            addiu.simmediate = addiu.immediate;
+            push(addiu);
+
+            Instruction addu{}; // addu t7, t7, t6
+            addu.opcode = OPCODE_SPECIAL;
+            addu.function = SPECIAL_ADDU;
+            addu.rs = 15;
+            addu.rt = 14;
+            addu.rd = 15;
+            push(addu);
+
+            Instruction lw{}; // lw t7, 0(t7)
+            lw.opcode = OPCODE_LW;
+            lw.rs = 15;
+            lw.rt = 15;
+            push(lw);
+
+            const uint32_t jrAddress = address;
+            push(makeJr(0, 15));
+            push(makeNop(0));
+            const uint32_t case0 = address;
+            push(makeNop(0));
+            const uint32_t case1 = address;
+            push(makeNop(0));
+            const uint32_t case2 = address;
+            push(makeNop(0));
+            func.end = address;
+
+            std::vector<uint8_t> table(12u);
+            const uint32_t targets[3] = {case0, case1, case2};
+            std::memcpy(table.data(), targets, sizeof(targets));
+            Section rodata{};
+            rodata.name = ".rodata";
+            rodata.address = tableAddress;
+            rodata.size = static_cast<uint32_t>(table.size());
+            rodata.isData = true;
+            rodata.isReadOnly = true;
+            rodata.data = table.data();
+
+            const std::vector<Symbol> symbols;
+            const std::vector<Section> sections{rodata}; // CodeGenerator keeps a reference to these
+            CodeGenerator gen(symbols, sections);
+            CodeGenerator::AnalysisResult analysis = gen.collectInternalBranchTargets(func, instructions);
+            t.IsTrue(analysis.jumpTableTargets.contains(jrAddress),
+                     "a bound check above a long prologue should still size the jump table");
+            if (analysis.jumpTableTargets.contains(jrAddress))
+            {
+                t.Equals(analysis.jumpTableTargets.at(jrAddress).size(), static_cast<size_t>(3),
+                         "all three table targets should be resolved");
+            }
+
+            // Once the index register is overwritten after the compare, that bound no longer applies.
+            std::vector<Instruction> clobbered = instructions;
+            Instruction overwrite{}; // addiu t4, zero, 9
+            overwrite.address = clobbered[2].address;
+            overwrite.opcode = OPCODE_ADDIU;
+            overwrite.rs = 0;
+            overwrite.rt = 12;
+            overwrite.immediate = 9u;
+            overwrite.simmediate = 9u;
+            overwrite.modificationInfo.modifiesGPR = true;
+            clobbered[2] = overwrite;
+            CodeGenerator::AnalysisResult clobberedAnalysis = gen.collectInternalBranchTargets(func, clobbered);
+            t.IsFalse(clobberedAnalysis.jumpTableTargets.contains(jrAddress),
+                      "a compare on an overwritten index must not be taken as the table bound");
         });
 
         tc.Run("configured jump table addresses drive JR dispatch targets", [](TestCase &t) {

@@ -27,6 +27,13 @@ namespace ps2x::iop
         uint32_t crc32 = 0;
     };
 
+    struct ModuleLoadResult
+    {
+        bool handled = false;
+        int32_t moduleId = -1;
+        int32_t startResult = -1;
+    };
+
     enum class RpcAbi : uint32_t
     {
         RuntimeDefault = 0,
@@ -94,6 +101,9 @@ namespace ps2x::iop
         bool signalCompletion = false;
         CallbackPolicy callbackPolicy = CallbackPolicy::RuntimeDefault;
         ServerDispatchPolicy serverDispatchPolicy = ServerDispatchPolicy::RuntimeDefault;
+        uint32_t guestFunction = 0;
+        uint32_t guestArguments[4]{};
+        uint32_t guestDefaultResultAddress = 0;
     };
 
     enum class SifTransferKind : uint32_t
@@ -128,14 +138,17 @@ namespace ps2x::iop
     {
         std::string name;
         std::vector<uint32_t> sids;
-        bool profileSpecific = false;
+        bool active = true;
         std::vector<DebugMetric> metrics;
     };
 
     struct DebugSnapshot
     {
-        std::string activeProfile;
-        std::string activeProvider;
+        uint64_t emulatorCycles = 0;
+        uint64_t emulatorInstructions = 0;
+        uint32_t emulatorLoadedModules = 0;
+        uint32_t emulatorThreads = 0;
+        uint32_t emulatorRpcServers = 0;
         std::vector<DebugService> services;
         std::vector<std::string> diagnostics;
     };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ps2x/iop/iop_host.h"
+#include "ps2_audio_stream.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -48,6 +49,10 @@ public:
     bool writeGuest(uint32_t address, const void *source, size_t size) override;
     bool zeroGuest(uint32_t address, size_t size) override;
     bool normalizeGuestAddress(uint32_t address, uint32_t &normalized) const override;
+    bool readIopMemory(uint32_t address, void *destination, size_t size) const override;
+    bool writeIopMemory(uint32_t address, const void *source, size_t size) override;
+    bool zeroIopMemory(uint32_t address, size_t size) override;
+    bool normalizeIopAddress(uint32_t address, uint32_t &normalized) const override;
     uint32_t allocateIopHandle(ps2x::iop::IopHandleKind kind) override;
     uint32_t allocateGuest(uint32_t size, uint32_t alignment) override;
     void freeGuest(uint32_t address) override;
@@ -56,6 +61,7 @@ public:
                       uint32_t function,
                       ps2x::iop::GuestBuffer send,
                       ps2x::iop::GuestBuffer receive) override;
+    void audioOutput(const int16_t *samples, size_t frames) override;
 
     std::string hostPath(ps2x::iop::HostPathKind kind) const override;
     std::string translateGuestPath(std::string_view path) const override;
@@ -78,6 +84,7 @@ public:
                              uint32_t a2,
                              uint32_t a3,
                              uint32_t *resultAddress) override;
+    bool sendSifCommand(uint32_t commandId, const void *packet, size_t packetSize) override;
 
     void log(ps2x::iop::LogLevel level, std::string_view message) override;
 
@@ -100,4 +107,5 @@ private:
     mutable std::mutex m_hostFileMutex;
     std::unordered_map<uint64_t, HostFile> m_hostFiles;
     uint64_t m_nextHostFileHandle = 1u;
+    Spu2AudioOutput m_audioOutput;
 };

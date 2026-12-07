@@ -4,6 +4,7 @@
 
 namespace ps2_stubs
 {
+    bool dispatchSifCommand(uint8_t *rdram, PS2Runtime *runtime, uint32_t commandId, const void *packet, size_t packetSize) noexcept;
     void sceSifCmdIntrHdlr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceSifLoadModule(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceSifSendCmd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
@@ -41,6 +42,7 @@ namespace ps2_stubs
     void sceSifRemoveRpcQueue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceSifResetIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceSifRpcLoop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void sceSifSearchModuleByAddress(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceSifSetCmdBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void isceSifSetDChain(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void isceSifSetDma(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);

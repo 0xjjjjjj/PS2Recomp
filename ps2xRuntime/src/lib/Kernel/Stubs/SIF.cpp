@@ -3,8 +3,12 @@
 #include "../Syscalls/RPC.h"
 #include "../../ps2_iop_transport.h"
 #include "runtime/ps2_address.h"
+#include "runtime/ee_scheduler.h"
 
-#include <map>
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <vector>
 
 namespace ps2_stubs
 {
@@ -25,15 +29,22 @@ namespace ps2_stubs
         const uint32_t size = readStackU32(rdram, ctx, 20);
         if (size != 0u && srcAddr != 0u && dstAddr != 0u)
         {
+            std::vector<uint8_t> payload(size);
+            bool valid = runtime != nullptr;
             for (uint32_t i = 0; i < size; ++i)
             {
                 const uint8_t *src = getConstMemPtr(rdram, srcAddr + i);
-                uint8_t *dst = getMemPtr(rdram, dstAddr + i);
-                if (!src || !dst)
+                if (!src)
                 {
+                    valid = false;
                     break;
                 }
-                *dst = *src;
+                payload[i] = *src;
+            }
+            if (!valid || !runtime->writeIopMemory(dstAddr, payload.data(), payload.size()))
+            {
+                setReturnS32(ctx, 0);
+                return;
             }
         }
 
@@ -54,11 +65,15 @@ namespace ps2_stubs
         std::mutex g_sifDmaTransferMutex;
         uint32_t g_nextSifDmaTransferId = 1u;
         std::mutex g_sifCmdStateMutex;
-        std::mutex g_sifHeapMutex;
         std::unordered_map<uint32_t, uint32_t> g_sifRegs;
         std::unordered_map<uint32_t, uint32_t> g_sifSregs;
-        std::unordered_map<uint32_t, uint32_t> g_sifCmdHandlers;
-        std::map<uint32_t, uint32_t> g_sifHeapAllocations;
+        struct SifCmdHandler
+        {
+            uint32_t function = 0u;
+            uint32_t argument = 0u;
+        };
+
+        std::unordered_map<uint32_t, SifCmdHandler> g_sifCmdHandlers;
         uint32_t g_sifCmdBuffer = 0u;
         uint32_t g_sifSysCmdBuffer = 0u;
         bool g_sifCmdInitialized = false;
@@ -123,69 +138,6 @@ namespace ps2_stubs
             return id;
         }
 
-        uint32_t alignIopHeapSize(uint32_t size)
-        {
-            return (size + (kIopHeapAlign - 1u)) & ~(kIopHeapAlign - 1u);
-        }
-
-        uint32_t allocateSifHeapBlock(uint32_t requestSize)
-        {
-            const uint32_t alignedSize = alignIopHeapSize(requestSize);
-            if (alignedSize == 0u)
-            {
-                return 0u;
-            }
-
-            std::lock_guard<std::mutex> lock(g_sifHeapMutex);
-            uint32_t candidate = kIopHeapBase;
-            for (const auto &[addr, size] : g_sifHeapAllocations)
-            {
-                if (candidate + alignedSize <= addr)
-                {
-                    break;
-                }
-
-                const uint32_t blockEnd = alignIopHeapSize(addr + size);
-                if (blockEnd > candidate)
-                {
-                    candidate = blockEnd;
-                }
-            }
-
-            if (candidate < kIopHeapBase || candidate + alignedSize > kIopHeapLimit)
-            {
-                return 0u;
-            }
-
-            g_sifHeapAllocations[candidate] = alignedSize;
-            g_iopHeapNext = candidate + alignedSize;
-            return candidate;
-        }
-
-        bool freeSifHeapBlock(uint32_t addr)
-        {
-            std::lock_guard<std::mutex> lock(g_sifHeapMutex);
-            const auto it = g_sifHeapAllocations.find(addr);
-            if (it == g_sifHeapAllocations.end())
-            {
-                return false;
-            }
-
-            g_sifHeapAllocations.erase(it);
-            if (g_sifHeapAllocations.empty())
-            {
-                g_iopHeapNext = kIopHeapBase;
-            }
-            return true;
-        }
-
-        void resetSifHeapState()
-        {
-            std::lock_guard<std::mutex> lock(g_sifHeapMutex);
-            g_sifHeapAllocations.clear();
-            g_iopHeapNext = kIopHeapBase;
-        }
-
         bool isCopyableGuestAddress(uint32_t addr)
         {
             if (Ps2AddressInRange(addr, PS2_SCRATCHPAD_BASE, PS2_SCRATCHPAD_SIZE))
@@ -211,83 +163,58 @@ namespace ps2_stubs
             return false;
         }
 
-        bool canCopyGuestByteRange(const uint8_t *rdram, uint32_t dstAddr, uint32_t srcAddr, uint32_t sizeBytes)
+        bool canAccessEeRange(const uint8_t *rdram, uint32_t address, uint32_t sizeBytes)
         {
             if (!rdram)
             {
                 return false;
             }
-
             if (sizeBytes == 0u)
             {
                 return true;
             }
-
-            for (uint32_t i = 0u; i < sizeBytes; ++i)
-            {
-                const uint32_t srcByteAddr = srcAddr + i;
-                const uint32_t dstByteAddr = dstAddr + i;
-
-                if (!isCopyableGuestAddress(srcByteAddr) || !isCopyableGuestAddress(dstByteAddr))
-                {
-                    return false;
-                }
-
-                const uint8_t *src = getConstMemPtr(rdram, srcByteAddr);
-                const uint8_t *dst = getConstMemPtr(rdram, dstByteAddr);
-                if (!src || !dst)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        bool copyGuestByteRange(uint8_t *rdram, uint32_t dstAddr, uint32_t srcAddr, uint32_t sizeBytes)
-        {
-            if (!canCopyGuestByteRange(rdram, dstAddr, srcAddr, sizeBytes))
+            if (sizeBytes - 1u > std::numeric_limits<uint32_t>::max() - address)
             {
                 return false;
             }
-
-            if (sizeBytes == 0u)
+            for (uint32_t i = 0u; i < sizeBytes; ++i)
             {
-                return true;
-            }
-
-            ps2TraceGuestRangeWrite(rdram, dstAddr, sizeBytes, "sifCopyGuestByteRange", nullptr);
-
-            const uint64_t srcBegin = srcAddr;
-            const uint64_t srcEnd = srcBegin + static_cast<uint64_t>(sizeBytes);
-            const uint64_t dstBegin = dstAddr;
-            const bool copyBackward = (dstBegin > srcBegin) && (dstBegin < srcEnd);
-
-            if (copyBackward)
-            {
-                for (uint32_t i = sizeBytes; i > 0u; --i)
-                {
-                    const uint32_t index = i - 1u;
-                    const uint8_t *src = getConstMemPtr(rdram, srcAddr + index);
-                    uint8_t *dst = getMemPtr(rdram, dstAddr + index);
-                    if (!src || !dst)
-                    {
-                        return false;
-                    }
-                    *dst = *src;
-                }
-                return true;
-            }
-
-            for (uint32_t i = 0; i < sizeBytes; ++i)
-            {
-                const uint8_t *src = getConstMemPtr(rdram, srcAddr + i);
-                uint8_t *dst = getMemPtr(rdram, dstAddr + i);
-                if (!src || !dst)
+                const uint32_t byteAddress = address + i;
+                if (!isCopyableGuestAddress(byteAddress) || getConstMemPtr(rdram, byteAddress) == nullptr)
                 {
                     return false;
                 }
-                *dst = *src;
+            }
+            return true;
+        }
+
+        bool readEeRange(const uint8_t *rdram, uint32_t address, void *destination, uint32_t sizeBytes)
+        {
+            if ((!destination && sizeBytes != 0u) || !canAccessEeRange(rdram, address, sizeBytes))
+                return false;
+            auto *bytes = static_cast<uint8_t *>(destination);
+            for (uint32_t i = 0u; i < sizeBytes; ++i)
+            {
+                const uint8_t *source = getConstMemPtr(rdram, address + i);
+                if (!source)
+                    return false;
+                bytes[i] = *source;
+            }
+            return true;
+        }
+
+        bool writeEeRange(uint8_t *rdram, uint32_t address, const void *source, uint32_t sizeBytes)
+        {
+            if ((!source && sizeBytes != 0u) || !canAccessEeRange(rdram, address, sizeBytes))
+                return false;
+            ps2TraceGuestRangeWrite(rdram, address, sizeBytes, "SIF IOP-to-EE DMA", nullptr);
+            const auto *bytes = static_cast<const uint8_t *>(source);
+            for (uint32_t i = 0u; i < sizeBytes; ++i)
+            {
+                uint8_t *destination = getMemPtr(rdram, address + i);
+                if (!destination)
+                    return false;
+                *destination = bytes[i];
             }
             return true;
         }
@@ -297,34 +224,93 @@ namespace ps2_stubs
     {
         std::lock_guard<std::mutex> lock(g_sifCmdStateMutex);
         seedDefaultSifRegsLocked();
-        resetSifHeapState();
+    }
+
+    bool dispatchSifCommand(uint8_t *rdram,
+                            PS2Runtime *runtime,
+                            uint32_t commandId,
+                            const void *packet,
+                            size_t packetSize) noexcept
+    {
+        if (!rdram || !runtime || !packet || packetSize < 16u || packetSize > 112u)
+            return false;
+
+        SifCmdHandler registered{};
+        {
+            std::lock_guard<std::mutex> lock(g_sifCmdStateMutex);
+            const auto handler = g_sifCmdHandlers.find(commandId);
+            if (handler == g_sifCmdHandlers.end() || handler->second.function == 0u)
+                return false;
+            registered = handler->second;
+        }
+
+        if (!runtime->hasFunction(registered.function))
+            return false;
+
+        const uint32_t packetAddress = runtime->guestMalloc(static_cast<uint32_t>(packetSize), 16u);
+        if (packetAddress == 0u)
+            return false;
+
+        uint8_t *const first = getMemPtr(rdram, packetAddress);
+        uint8_t *const last = getMemPtr(rdram, packetAddress + static_cast<uint32_t>(packetSize - 1u));
+        if (!first || !last || last < first || static_cast<size_t>(last - first) != packetSize - 1u)
+        {
+            runtime->guestFree(packetAddress);
+            return false;
+        }
+
+        ps2TraceGuestRangeWrite(rdram, packetAddress, static_cast<uint32_t>(packetSize), "SIF command packet", nullptr);
+        std::memcpy(first, packet, packetSize);
+
+        try
+        {
+            GuestInvocation invocation{};
+            invocation.kind = GuestInvocationKind::SifCommand;
+            invocation.tag = commandId;
+            invocation.context = runtime->cpu();
+            invocation.context.pc = registered.function;
+            SET_GPR_U32(&invocation.context, 4, packetAddress);
+            SET_GPR_U32(&invocation.context, 5, registered.argument);
+            SET_GPR_U32(&invocation.context, 6, 0u);
+            SET_GPR_U32(&invocation.context, 7, 0u);
+            SET_GPR_U32(&invocation.context, 29, 0u);
+            SET_GPR_U32(&invocation.context, 31, 0u);
+            invocation.onComplete = [runtime, packetAddress](const R5900Context &, R5900Context &)
+            {
+                runtime->guestFree(packetAddress);
+            };
+            runtime->eeScheduler().queueInvocation(std::move(invocation));
+            return true;
+        }
+        catch (...)
+        {
+            runtime->guestFree(packetAddress);
+            return false;
+        }
     }
 
     void sceSifAddCmdHandler(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t cid = getRegU32(ctx, 4);
         const uint32_t handler = getRegU32(ctx, 5);
+        const uint32_t argument = getRegU32(ctx, 6);
         std::lock_guard<std::mutex> lock(g_sifCmdStateMutex);
-        g_sifCmdHandlers[cid] = handler;
+        g_sifCmdHandlers[cid] = SifCmdHandler{handler, argument};
         setReturnS32(ctx, 0);
     }
 
     void sceSifAllocIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         (void)rdram;
-        (void)runtime;
-
         const uint32_t reqSize = getRegU32(ctx, 4);
-        setReturnU32(ctx, allocateSifHeapBlock(reqSize));
+        setReturnU32(ctx, runtime ? runtime->allocateIopMemory(reqSize, 64u) : 0u);
     }
 
     void sceSifAllocSysMemory(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         (void)rdram;
-        (void)runtime;
-
         const uint32_t size = getRegU32(ctx, 5);
-        setReturnU32(ctx, allocateSifHeapBlock(size));
+        setReturnU32(ctx, runtime ? runtime->allocateIopMemory(size, 64u) : 0u);
     }
 
     void sceSifBindRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -367,19 +353,15 @@ namespace ps2_stubs
     void sceSifFreeIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         (void)rdram;
-        (void)runtime;
-
         const uint32_t addr = getRegU32(ctx, 4);
-        setReturnS32(ctx, freeSifHeapBlock(addr) ? 0 : -1);
+        setReturnS32(ctx, runtime && runtime->freeIopMemory(addr) ? 0 : -1);
     }
 
     void sceSifFreeSysMemory(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         (void)rdram;
-        (void)runtime;
-
         const uint32_t addr = getRegU32(ctx, 4);
-        setReturnS32(ctx, freeSifHeapBlock(addr) ? 0 : -1);
+        setReturnS32(ctx, runtime && runtime->freeIopMemory(addr) ? 0 : -1);
     }
 
     void sceSifGetDataTable(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -428,15 +410,19 @@ namespace ps2_stubs
         if (runtime)
         {
             PS2IopTransport::notifyTransfer(runtime, rdram, {
-                ps2x::iop::SifTransferKind::GetOtherData,
-                ps2x::iop::SifTransferPhase::BeforeCopy,
-                srcAddr,
-                dstAddr,
-                size,
-            });
+                                                                ps2x::iop::SifTransferKind::GetOtherData,
+                                                                ps2x::iop::SifTransferPhase::BeforeCopy,
+                                                                srcAddr,
+                                                                dstAddr,
+                                                                size,
+                                                            });
         }
 
-        if (!copyGuestByteRange(rdram, dstAddr, srcAddr, size))
+        std::vector<uint8_t> payload(size);
+        if (!runtime || !runtime->isIopMemoryRange(srcAddr, size) ||
+            !canAccessEeRange(rdram, dstAddr, size) ||
+            !runtime->readIopMemory(srcAddr, payload.data(), payload.size()) ||
+            !writeEeRange(rdram, dstAddr, payload.data(), size))
         {
             static uint32_t warnCount = 0;
             if (warnCount < 32u)
@@ -464,12 +450,12 @@ namespace ps2_stubs
         if (runtime)
         {
             PS2IopTransport::notifyTransfer(runtime, rdram, {
-                ps2x::iop::SifTransferKind::GetOtherData,
-                ps2x::iop::SifTransferPhase::AfterCopy,
-                srcAddr,
-                dstAddr,
-                size,
-            });
+                                                                ps2x::iop::SifTransferKind::GetOtherData,
+                                                                ps2x::iop::SifTransferPhase::AfterCopy,
+                                                                srcAddr,
+                                                                dstAddr,
+                                                                size,
+                                                            });
         }
 
         setReturnS32(ctx, 0);
@@ -532,7 +518,7 @@ namespace ps2_stubs
 
     void sceSifInitIopHeap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        resetSifHeapState();
+        // The physical IOP allocator is initialized by IopSubsystem::reset().
         setReturnS32(ctx, 0);
     }
 
@@ -573,6 +559,7 @@ namespace ps2_stubs
 
     void sceSifRebootIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PS2IopTransport::reset(runtime);
         setReturnS32(ctx, 1);
     }
 
@@ -601,12 +588,21 @@ namespace ps2_stubs
 
     void sceSifResetIop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        PS2IopTransport::reset(runtime);
         setReturnS32(ctx, 1);
     }
 
     void sceSifRpcLoop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         setReturnS32(ctx, 0);
+    }
+
+    void sceSifSearchModuleByAddress(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        // The guest libkernel version asks LOADFILE over RPC, a BIOS module no BIOS-free IOP registers.
+        constexpr int32_t kUnknownModule = -202; // KE_UNKNOWN_MODULE, as loadcore reports a miss
+        const int32_t moduleId = runtime ? runtime->findIopModuleByAddress(getRegU32(ctx, 4)) : -1;
+        setReturnS32(ctx, moduleId > 0 ? moduleId : kUnknownModule);
     }
 
     void sceSifSetCmdBuffer(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -702,7 +698,7 @@ namespace ps2_stubs
                 ok = false;
                 break;
             }
-            if (!canCopyGuestByteRange(rdram, xfer.dest, xfer.src, sizeBytes))
+            if (!runtime || !canAccessEeRange(rdram, xfer.src, sizeBytes) || !runtime->isIopMemoryRange(xfer.dest, sizeBytes))
             {
                 ok = false;
                 break;
@@ -719,14 +715,16 @@ namespace ps2_stubs
                 if (runtime)
                 {
                     PS2IopTransport::notifyTransfer(runtime, rdram, {
-                        ps2x::iop::SifTransferKind::SetDma,
-                        ps2x::iop::SifTransferPhase::BeforeCopy,
-                        xfer.src,
-                        xfer.dest,
-                        static_cast<uint32_t>(xfer.size),
-                    });
+                                                                        ps2x::iop::SifTransferKind::SetDma,
+                                                                        ps2x::iop::SifTransferPhase::BeforeCopy,
+                                                                        xfer.src,
+                                                                        xfer.dest,
+                                                                        static_cast<uint32_t>(xfer.size),
+                                                                    });
                 }
-                if (!copyGuestByteRange(rdram, xfer.dest, xfer.src, static_cast<uint32_t>(xfer.size)))
+                const uint32_t sizeBytes = static_cast<uint32_t>(xfer.size);
+                std::vector<uint8_t> payload(sizeBytes);
+                if (!readEeRange(rdram, xfer.src, payload.data(), sizeBytes) || !runtime->writeIopMemory(xfer.dest, payload.data(), payload.size()))
                 {
                     ok = false;
                     break;
@@ -734,12 +732,12 @@ namespace ps2_stubs
                 if (runtime)
                 {
                     PS2IopTransport::notifyTransfer(runtime, rdram, {
-                        ps2x::iop::SifTransferKind::SetDma,
-                        ps2x::iop::SifTransferPhase::AfterCopy,
-                        xfer.src,
-                        xfer.dest,
-                        static_cast<uint32_t>(xfer.size),
-                    });
+                                                                        ps2x::iop::SifTransferKind::SetDma,
+                                                                        ps2x::iop::SifTransferPhase::AfterCopy,
+                                                                        xfer.src,
+                                                                        xfer.dest,
+                                                                        static_cast<uint32_t>(xfer.size),
+                                                                    });
                 }
             }
         }

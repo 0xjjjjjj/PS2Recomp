@@ -2,6 +2,7 @@
 
 #include "ps2_runtime.h"
 #include "ps2_stubs.h"
+#include "Kernel/Stubs/SIF.h"
 #include "runtime/ps2_memory.h"
 #include "Kernel/Stubs/MemoryCard.h"
 #include "Kernel/Syscalls/Common.h"
@@ -193,6 +194,32 @@ bool PS2IopHostAdapter::normalizeGuestAddress(uint32_t address, uint32_t &normal
     return true;
 }
 
+bool PS2IopHostAdapter::readIopMemory(uint32_t address, void *destination, size_t size) const
+{
+    return m_runtime.readIopMemory(address, destination, size);
+}
+
+bool PS2IopHostAdapter::writeIopMemory(uint32_t address, const void *source, size_t size)
+{
+    return m_runtime.writeIopMemory(address, source, size);
+}
+
+bool PS2IopHostAdapter::zeroIopMemory(uint32_t address, size_t size)
+{
+    return m_runtime.zeroIopMemory(address, size);
+}
+
+bool PS2IopHostAdapter::normalizeIopAddress(uint32_t address, uint32_t &normalized) const
+{
+    if (!m_runtime.isIopMemoryRange(address, 0u))
+    {
+        normalized = 0u;
+        return false;
+    }
+    normalized = address & 0x1FFFFFFFu;
+    return true;
+}
+
 uint32_t PS2IopHostAdapter::allocateIopHandle(ps2x::iop::IopHandleKind kind)
 {
     uint8_t *const rdram = m_activeRdram
@@ -240,6 +267,11 @@ void PS2IopHostAdapter::audioCommand(uint32_t sid,
                                             receive.size);
 }
 
+void PS2IopHostAdapter::audioOutput(const int16_t *samples, size_t frames)
+{
+    m_audioOutput.submit(samples, frames);
+}
+
 std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
 {
     const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
@@ -261,7 +293,12 @@ std::string PS2IopHostAdapter::hostPath(ps2x::iop::HostPathKind kind) const
 
 std::string PS2IopHostAdapter::translateGuestPath(std::string_view path) const
 {
-    return translatePs2Path(std::string(path).c_str());
+    const PS2Runtime::IoPaths &paths = PS2Runtime::getIoPaths();
+    const PS2VfsMounts mounts{paths.hostRoot, paths.cdRoot, paths.mcRoot};
+    std::filesystem::path hostPath;
+    if (!m_runtime.vfs().resolveHostPath(path, mounts, hostPath))
+        return {};
+    return hostPath.string();
 }
 
 uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
@@ -458,21 +495,31 @@ bool PS2IopHostAdapter::invokeGuestFunction(uint64_t callToken,
                                             uint32_t a3,
                                             uint32_t *resultAddress)
 {
-    if (!m_activeContext || callToken == 0 || callToken != m_activeToken)
+    (void)callToken;
+    (void)address;
+    (void)a0;
+    (void)a1;
+    (void)a2;
+    (void)a3;
+    if (resultAddress)
     {
-        return false;
+        *resultAddress = 0u;
     }
-    return rpcInvokeFunction(m_activeRdram
-                                 ? m_activeRdram
-                                 : m_runtime.memory().getRDRAM(),
-                             m_activeContext,
-                             &m_runtime,
-                             address,
-                             a0,
-                             a1,
-                             a2,
-                             a3,
-                             resultAddress);
+    return false;
+}
+
+bool PS2IopHostAdapter::sendSifCommand(uint32_t commandId,
+                                       const void *packet,
+                                       size_t packetSize)
+{
+    uint8_t *const rdram = m_activeRdram
+                               ? m_activeRdram
+                               : m_runtime.memory().getRDRAM();
+    return ps2_stubs::dispatchSifCommand(rdram,
+                                         &m_runtime,
+                                         commandId,
+                                         packet,
+                                         packetSize);
 }
 
 void PS2IopHostAdapter::log(ps2x::iop::LogLevel level, std::string_view message)

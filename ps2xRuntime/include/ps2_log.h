@@ -2,6 +2,7 @@
 #define PS2_LOG_H
 
 #include <algorithm>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,18 @@
 #ifndef AGRESSIVE_LOGS
 #define AGRESSIVE_LOGS 0
 #endif
+
+#define RUNTIME_ERROR(x)                                                                                               \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        std::ostringstream _ps2_runtime_error_stream;                                                                  \
+        _ps2_runtime_error_stream << x;                                                                                \
+        const std::string _ps2_runtime_error_text =                                                                    \
+            _ps2_runtime_error_stream.str();                                                                           \
+                                                                                                                       \
+        std::cerr << _ps2_runtime_error_text;                                                                           \
+        ps2_log::append_runtime_log_text(_ps2_runtime_error_text);                                                      \
+    } while (0)
 
 namespace ps2_log
 {
@@ -148,8 +161,21 @@ inline int &depth()
     static thread_local int d = 0;
     return d;
 }
+// Tracing every generated function with a flush per line took ~90% of the EE thread,
+// so the trace is opt-in: set PS2X_TRACE_CALLS=1 to write ps2_log.txt.
+inline bool trace_calls_enabled()
+{
+    static const bool enabled = []()
+    {
+        const char *value = std::getenv("PS2X_TRACE_CALLS");
+        return value != nullptr && value[0] != '\0' && value[0] != '0';
+    }();
+    return enabled;
+}
 inline void log_entry(const char *name)
 {
+    if (!trace_calls_enabled())
+        return;
     for (int i = 0; i < depth(); ++i)
         log_stream() << '\t';
     log_stream() << ">> " << name << " enter\n";
@@ -158,6 +184,8 @@ inline void log_entry(const char *name)
 }
 inline void log_exit(const char *name)
 {
+    if (!trace_calls_enabled())
+        return;
     depth()--;
     for (int i = 0; i < depth(); ++i)
         log_stream() << '\t';
@@ -166,7 +194,8 @@ inline void log_exit(const char *name)
 }
 inline void print_saved_location()
 {
-    std::cout << "[PS2 LOG] Logs saved at " << log_path() << std::endl;
+    if (trace_calls_enabled())
+        std::cout << "[PS2 LOG] Logs saved at " << log_path() << std::endl;
 }
 }
 

@@ -1,10 +1,10 @@
 #include "runtime/ps2_memory.h"
 #include "runtime/ps2_address.h"
-#include "runtime/ps2_gs_gpu.h"
+#include "runtime/gs/gs_frontend.h"
 #include "ps2_log.h"
 #include <atomic>
-#include <chrono>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <algorithm>
 #include <string>
@@ -141,26 +141,55 @@ namespace
         } while (!csr.compare_exchange_weak(expected, desired));
     }
 
-    constexpr uint32_t kEeTimer0Count = 0x10000000u;
-    constexpr uint32_t kEeTimer0Mode = 0x10000010u;
-    constexpr uint32_t kEeTimer0Compare = 0x10000020u;
-    constexpr uint32_t kEeTimer0Hold = 0x10000030u;
+    constexpr std::array<uint32_t, 4> kEeTimerBases = {
+        0x10000000u,
+        0x10000800u,
+        0x10001000u,
+        0x10001800u,
+    };
+    constexpr uint32_t kEeTimerCountOffset = 0x00u;
+    constexpr uint32_t kEeTimerModeOffset = 0x10u;
+    constexpr uint32_t kEeTimerCompareOffset = 0x20u;
+    constexpr uint32_t kEeTimerHoldOffset = 0x30u;
+    constexpr uint32_t kEeTimerModeClksMask = 0x3u;
+    constexpr uint32_t kEeTimerModeConfigMask = 0x3FFu;
+    constexpr uint32_t kEeTimerModeStatusMask = 0xC00u;
+    constexpr uint32_t kEeTimerModeZret = 1u << 6;
     constexpr uint32_t kEeTimerModeCue = 1u << 7;
-    constexpr uint64_t kEeTimer0TicksPerSecond = 15720ull;
-    constexpr uint64_t kNanosecondsPerSecond = 1000000000ull;
+    constexpr uint32_t kEeTimerModeCmpe = 1u << 8;
+    constexpr uint32_t kEeTimerModeOvfe = 1u << 9;
+    constexpr uint32_t kEeTimerModeEquf = 1u << 10;
+    constexpr uint32_t kEeTimerModeOvff = 1u << 11;
+    constexpr uint64_t kEeClockHz = 294912000ull;
+    constexpr std::array<uint64_t, 4> kEeTimerClockHz = {
+        147456000ull,
+        9216000ull,
+        576000ull,
+        15734ull,
+    };
 
-    inline bool isEeTimer0Register(uint32_t address)
+    inline bool decodeEeTimerRegister(uint32_t address, size_t &timerIndex, uint32_t &offset)
     {
-        return address == kEeTimer0Count ||
-               address == kEeTimer0Mode ||
-               address == kEeTimer0Compare ||
-               address == kEeTimer0Hold;
+        for (size_t index = 0; index < kEeTimerBases.size(); ++index)
+        {
+            const uint32_t candidateOffset = address - kEeTimerBases[index];
+            if (candidateOffset == kEeTimerCountOffset ||
+                candidateOffset == kEeTimerModeOffset ||
+                candidateOffset == kEeTimerCompareOffset ||
+                (index < 2u && candidateOffset == kEeTimerHoldOffset))
+            {
+                timerIndex = index;
+                offset = candidateOffset;
+                return true;
+            }
+        }
+        return false;
     }
 
-    inline uint64_t steadyClockNs()
+    constexpr uint64_t ticksUntilMatch(uint32_t count, uint32_t target)
     {
-        using namespace std::chrono;
-        return static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count());
+        const uint32_t distance = (target - count) & 0xFFFFu;
+        return distance == 0u ? 0x10000ull : static_cast<uint64_t>(distance);
     }
 
     struct DmaTagView
@@ -178,7 +207,8 @@ namespace
         out.qwc = static_cast<uint16_t>(tag & 0xFFFFu);
         out.id = static_cast<uint8_t>((tag >> 28u) & 0x7u);
         out.irq = ((tag >> 31u) & 0x1ull) != 0ull;
-        out.addr = static_cast<uint32_t>((tag >> 32u) & 0x7FFFFFFFu);
+        // Bit 31 is the scratchpad select; resolveContiguous maps it.
+        out.addr = static_cast<uint32_t>(tag >> 32u);
         out.upper = static_cast<uint32_t>((tag >> 16u) & 0xFFFFu);
         return out;
     }
@@ -213,6 +243,8 @@ PS2Memory::PS2Memory()
     : m_rdram(nullptr), m_scratchpad(nullptr), iop_ram(nullptr), m_seenGifCopy(false), m_gsVRAM(nullptr)
 {
     ps2SetScratchpadHostPtr(nullptr);
+    m_ipu.setInputSource([this](uint8_t *destination, size_t maxQuadwords)
+                         { return pullToIpu(destination, maxQuadwords); });
 }
 
 PS2Memory::~PS2Memory()
@@ -302,8 +334,7 @@ bool PS2Memory::initialize(size_t ramSize)
     m_path3MaskedFifo.clear();
     m_vif1PendingPath2ImageQwc = 0u;
     m_vif1PendingPath2DirectHl = false;
-    m_timer0LastHostNs = 0;
-    m_timer0FractionNs = 0;
+    resetEeTimers();
 
     try
     {
@@ -351,6 +382,7 @@ bool PS2Memory::initialize(size_t ramSize)
         m_vu1Data = new uint8_t[PS2_VU1_DATA_SIZE];
         std::memset(m_vu1Code, 0, PS2_VU1_CODE_SIZE);
         std::memset(m_vu1Data, 0, PS2_VU1_DATA_SIZE);
+        markVU0CodeModified();
         markVU1CodeModified();
 
         // Initialize VIF registers
@@ -370,37 +402,135 @@ bool PS2Memory::initialize(size_t ramSize)
     }
 }
 
-void PS2Memory::updateEeTimer0Counter()
+void PS2Memory::resetEeTimers() noexcept
 {
-    const uint64_t nowNs = steadyClockNs();
-    if (m_timer0LastHostNs == 0u)
+    m_eeTimers = {};
+}
+
+uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
+{
+    if (eeCycles == 0u)
     {
-        m_timer0LastHostNs = nowNs;
-        return;
+        return 0u;
+    }
+    try
+    {
+        m_ipu.advance(eeCycles);
+        serviceIpuDma();
+    }
+    catch (...)
+    {
     }
 
-    const uint32_t mode = m_ioRegisters.count(kEeTimer0Mode) ? m_ioRegisters[kEeTimer0Mode] : 0u;
-    if ((mode & kEeTimerModeCue) == 0u)
-    {
-        m_timer0LastHostNs = nowNs;
-        m_timer0FractionNs = 0u;
-        return;
-    }
+    constexpr uint32_t kGifStat = 0x10003020u;
+    constexpr uint32_t kGifFqcMask = 0x1F000000u;
+    auto gifStatIt = m_ioRegisters.find(kGifStat);
+    if (gifStatIt != m_ioRegisters.end())
+        gifStatIt->second &= ~kGifFqcMask;
 
-    const uint64_t elapsedNs = nowNs - m_timer0LastHostNs;
-    m_timer0LastHostNs = nowNs;
-    if (elapsedNs == 0u)
+    uint32_t interruptMask = 0u;
+    for (size_t index = 0; index < m_eeTimers.size(); ++index)
     {
-        return;
-    }
+        EeTimer &timer = m_eeTimers[index];
+        if ((timer.mode & kEeTimerModeCue) == 0u)
+        {
+            continue;
+        }
 
-    const uint64_t scaled = elapsedNs * kEeTimer0TicksPerSecond + m_timer0FractionNs;
-    const uint64_t ticks = scaled / kNanosecondsPerSecond;
-    m_timer0FractionNs = scaled % kNanosecondsPerSecond;
-    if (ticks != 0u)
-    {
-        m_ioRegisters[kEeTimer0Count] = m_ioRegisters[kEeTimer0Count] + static_cast<uint32_t>(ticks);
+        const uint64_t clockHz = kEeTimerClockHz[timer.mode & kEeTimerModeClksMask];
+        const uint64_t wholeSeconds = eeCycles / kEeClockHz;
+        const uint64_t remainingCycles = eeCycles % kEeClockHz;
+        const uint64_t scaled = remainingCycles * clockHz + timer.clockRemainder;
+        const uint64_t ticks = wholeSeconds * clockHz + scaled / kEeClockHz;
+        timer.clockRemainder = scaled % kEeClockHz;
+        if (ticks == 0u)
+        {
+            continue;
+        }
+
+        const uint32_t oldCount = timer.count & 0xFFFFu;
+        const uint32_t compare = timer.compare & 0xFFFFu;
+        const uint64_t compareDistance = ticksUntilMatch(oldCount, compare);
+        const uint64_t overflowDistance = 0x10000ull - oldCount;
+        const bool zeroReturn = (timer.mode & kEeTimerModeZret) != 0u;
+        const bool compareReached = ticks >= compareDistance;
+        bool overflowReached = false;
+
+        if (zeroReturn)
+        {
+            overflowReached = ticks >= overflowDistance && overflowDistance <= compareDistance;
+            if (compareReached)
+            {
+                const uint64_t remaining = ticks - compareDistance;
+                timer.count = compare == 0u
+                                  ? static_cast<uint32_t>(remaining & 0xFFFFu)
+                                  : static_cast<uint32_t>(remaining % compare);
+            }
+            else
+            {
+                timer.count = static_cast<uint32_t>((oldCount + ticks) & 0xFFFFu);
+            }
+        }
+        else
+        {
+            overflowReached = ticks >= overflowDistance;
+            timer.count = static_cast<uint32_t>((oldCount + ticks) & 0xFFFFu);
+        }
+
+        if (compareReached && (timer.mode & kEeTimerModeCmpe) != 0u && (timer.mode & kEeTimerModeEquf) == 0u)
+        {
+            timer.mode |= kEeTimerModeEquf;
+            interruptMask |= 1u << index;
+        }
+        if (overflowReached && (timer.mode & kEeTimerModeOvfe) != 0u && (timer.mode & kEeTimerModeOvff) == 0u)
+        {
+            timer.mode |= kEeTimerModeOvff;
+            interruptMask |= 1u << index;
+        }
     }
+    return interruptMask;
+}
+
+uint64_t PS2Memory::cyclesUntilNextEeTimerInterrupt() const noexcept
+{
+    uint64_t nearest = std::numeric_limits<uint64_t>::max();
+    for (const EeTimer &timer : m_eeTimers)
+    {
+        if ((timer.mode & kEeTimerModeCue) == 0u)
+        {
+            continue;
+        }
+
+        const uint32_t count = timer.count & 0xFFFFu;
+        const uint32_t compare = timer.compare & 0xFFFFu;
+        const uint64_t compareDistance = ticksUntilMatch(count, compare);
+        const uint64_t overflowDistance = 0x10000ull - count;
+        uint64_t eventTicks = std::numeric_limits<uint64_t>::max();
+
+        if ((timer.mode & kEeTimerModeCmpe) != 0u &&
+            (timer.mode & kEeTimerModeEquf) == 0u)
+        {
+            eventTicks = compareDistance;
+        }
+        const bool overflowCanOccur = (timer.mode & kEeTimerModeZret) == 0u ||
+                                      overflowDistance <= compareDistance;
+        if (overflowCanOccur &&
+            (timer.mode & kEeTimerModeOvfe) != 0u &&
+            (timer.mode & kEeTimerModeOvff) == 0u)
+        {
+            eventTicks = std::min(eventTicks, overflowDistance);
+        }
+        if (eventTicks == std::numeric_limits<uint64_t>::max())
+        {
+            continue;
+        }
+
+        const uint64_t clockHz = kEeTimerClockHz[timer.mode & kEeTimerModeClksMask];
+        const uint64_t numerator = eventTicks * kEeClockHz - timer.clockRemainder;
+        const uint64_t cycles = (numerator + clockHz - 1u) / clockHz;
+        nearest = std::min(nearest, std::max<uint64_t>(1u, cycles));
+    }
+    return nearest;
 }
 
 bool PS2Memory::isScratchpad(uint32_t address) const
@@ -700,6 +830,14 @@ uint64_t PS2Memory::read64(uint32_t address)
         return loadScalar<uint64_t>(vuMem, vuOffset, vuLimit, "read64 vu", address);
     }
 
+    // libmpeg polls IPU_CMD/IPU_TOP with ld: DATA in the low word, BUSY in bit 63.
+    if (address >= Ps2Ipu::kRegCmd && address < Ps2Ipu::kRegTop + 0x10u)
+    {
+        serviceIpuDma();
+        return static_cast<uint64_t>(m_ipu.readRegister(address)) |
+               (static_cast<uint64_t>(m_ipu.readRegister(address + 4u)) << 32);
+    }
+
     // 64-bit IO read: compose from the two adjacent 32-bit IO register slots
     // to avoid any side-effects from read32 handlers.
     if (isIoRegister(address))
@@ -720,6 +858,14 @@ __m128i PS2Memory::read128(uint32_t address)
 
     const bool scratch = isScratchpad(address);
     uint32_t physAddr = translateAddress(address);
+
+    if (!scratch && physAddr == 0x10007000u) // IPU_out_FIFO
+    {
+        alignas(16) uint8_t fifoData[16];
+        m_ipu.readOutputFifo(fifoData);
+        serviceIpuDma();
+        return _mm_loadu_si128(reinterpret_cast<const __m128i *>(fifoData));
+    }
 
     if (scratch)
     {
@@ -765,7 +911,9 @@ void PS2Memory::write8(uint32_t address, uint8_t value)
         {
             (void)vuLimit;
             vuMem[vuOffset] = value;
-            if (vuMem == m_vu1Code)
+            if (vuMem == m_vu0Code)
+                markVU0CodeModified();
+            else if (vuMem == m_vu1Code)
                 markVU1CodeModified();
             return;
         }
@@ -806,7 +954,9 @@ void PS2Memory::write16(uint32_t address, uint16_t value)
         if (uint8_t *vuMem = mapVuMemory(physAddr, sizeof(uint16_t), vuOffset, vuLimit))
         {
             storeScalar<uint16_t>(vuMem, vuOffset, vuLimit, value, "write16 vu", address);
-            if (vuMem == m_vu1Code)
+            if (vuMem == m_vu0Code)
+                markVU0CodeModified();
+            else if (vuMem == m_vu1Code)
                 markVU1CodeModified();
             return;
         }
@@ -868,7 +1018,9 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
         if (uint8_t *vuMem = mapVuMemory(physAddr, sizeof(uint32_t), vuOffset, vuLimit))
         {
             storeScalar<uint32_t>(vuMem, vuOffset, vuLimit, value, "write32 vu", address);
-            if (vuMem == m_vu1Code)
+            if (vuMem == m_vu0Code)
+                markVU0CodeModified();
+            else if (vuMem == m_vu1Code)
                 markVU1CodeModified();
             return;
         }
@@ -921,7 +1073,9 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
         if (uint8_t *vuMem = mapVuMemory(physAddr, sizeof(uint64_t), vuOffset, vuLimit))
         {
             storeScalar<uint64_t>(vuMem, vuOffset, vuLimit, value, "write64 vu", address);
-            if (vuMem == m_vu1Code)
+            if (vuMem == m_vu0Code)
+                markVU0CodeModified();
+            else if (vuMem == m_vu1Code)
                 markVU1CodeModified();
             return;
         }
@@ -943,6 +1097,28 @@ void PS2Memory::write128(uint32_t address, __m128i value)
     const bool scratch = isScratchpad(address);
     uint32_t physAddr = translateAddress(address);
 
+    if (!scratch && physAddr == 0x10004000u) // VIF0_FIFO
+    {
+        alignas(16) uint8_t fifoData[16];
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(fifoData), value);
+        processVIF0Data(fifoData, sizeof(fifoData));
+        return;
+    }
+    if (!scratch && physAddr == 0x10005000u) // VIF1_FIFO
+    {
+        alignas(16) uint8_t fifoData[16];
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(fifoData), value);
+        processVIF1Data(fifoData, sizeof(fifoData));
+        return;
+    }
+    if (!scratch && physAddr == 0x10007010u) // IPU_in_FIFO
+    {
+        alignas(16) uint8_t fifoData[16];
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(fifoData), value);
+        m_ipu.writeInputFifo(fifoData);
+        return;
+    }
+
     if (scratch)
     {
         inRange(physAddr, sizeof(__m128i), PS2_SCRATCHPAD_SIZE, "write128 scratchpad", address);
@@ -962,7 +1138,9 @@ void PS2Memory::write128(uint32_t address, __m128i value)
         {
             inRange(vuOffset, sizeof(__m128i), vuLimit, "write128 vu", address);
             _mm_storeu_si128(reinterpret_cast<__m128i *>(vuMem + vuOffset), value);
-            if (vuMem == m_vu1Code)
+            if (vuMem == m_vu0Code)
+                markVU0CodeModified();
+            else if (vuMem == m_vu1Code)
                 markVU1CodeModified();
             return;
         }
@@ -980,22 +1158,36 @@ void PS2Memory::write128(uint32_t address, __m128i value)
 
 bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
 {
-    if (isEeTimer0Register(address))
+    size_t timerIndex = 0u;
+    uint32_t timerOffset = 0u;
+    if (decodeEeTimerRegister(address, timerIndex, timerOffset))
     {
-        if (address == kEeTimer0Count)
+        EeTimer &timer = m_eeTimers[timerIndex];
+        switch (timerOffset)
         {
-            m_ioRegisters[address] = value;
-            m_timer0LastHostNs = steadyClockNs();
-            m_timer0FractionNs = 0u;
-            return true;
+        case kEeTimerCountOffset:
+            timer.count = value & 0xFFFFu;
+            timer.clockRemainder = 0u;
+            break;
+        case kEeTimerModeOffset:
+        {
+            const uint32_t previousMode = timer.mode;
+            const uint32_t status = (previousMode & kEeTimerModeStatusMask) & ~(value & kEeTimerModeStatusMask);
+            timer.mode = (value & kEeTimerModeConfigMask) | status;
+            if (((previousMode ^ timer.mode) & (kEeTimerModeClksMask | kEeTimerModeCue)) != 0u)
+            {
+                timer.clockRemainder = 0u;
+            }
+            break;
         }
-
-        updateEeTimer0Counter();
-        m_ioRegisters[address] = value;
-        m_timer0LastHostNs = steadyClockNs();
-        if (address == kEeTimer0Mode)
-        {
-            m_timer0FractionNs = 0u;
+        case kEeTimerCompareOffset:
+            timer.compare = value & 0xFFFFu;
+            break;
+        case kEeTimerHoldOffset:
+            timer.hold = value & 0xFFFFu;
+            break;
+        default:
+            return false;
         }
         return true;
     }
@@ -1021,22 +1213,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
         return true;
     }
 
-    if (address >= 0x10002000 && address <= 0x10002030)
+    if (address >= Ps2Ipu::kRegCmd && address < Ps2Ipu::kRegTop + 0x10u)
     {
-        if (address == 0x10002010)
-        {
-            m_ioRegisters[address] = value & ~(1u << 31);
-            if (value & (1u << 30))
-            {
-                m_ioRegisters[0x10002000] = 0;
-                m_ioRegisters[0x10002020] = 0;
-                m_ioRegisters[0x10002030] = 0;
-            }
-        }
-        else
-        {
-            m_ioRegisters[address] = value;
-        }
+        m_ipu.writeRegister(address, value);
         return true;
     }
 
@@ -1069,9 +1248,13 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
         case 0x10003C10u:     // VIF1_FBRST
             if (value & 0x1u) // RST
             {
+                const bool wasPath3Masked = m_path3Masked;
                 std::memset(&vif1_regs, 0, sizeof(vif1_regs));
                 m_vif1PendingPath2ImageQwc = 0u;
                 m_vif1PendingPath2DirectHl = false;
+                m_path3Masked = false;
+                if (wasPath3Masked)
+                    flushMaskedPath3Packets();
             }
             if (value & 0x8u) // STC
             {
@@ -1140,12 +1323,16 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
             }
 
             const uint32_t channelBase = address & 0xFFFFFF00;
-            const uint32_t madr = m_ioRegisters[channelBase + 0x10];
+            const uint32_t madr = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x10]);
             const uint32_t qwc = m_ioRegisters[channelBase + 0x20];
             m_dmaStartCount.fetch_add(1, std::memory_order_relaxed);
 
-            if ((channelBase == 0x1000A000u || channelBase == 0x10009000u || channelBase == 0x10008000u) &&
-                (m_gsVRAM || channelBase == 0x10008000u))
+            if (tryProcessScratchpadDma(channelBase, value) || tryStartIpuDma(channelBase, value))
+            {
+                return true;
+            }
+
+            if ((channelBase == 0x1000A000u || channelBase == 0x10009000u || channelBase == 0x10008000u) && (m_gsVRAM || channelBase == 0x10008000u))
             {
                 auto enqueueTransfer = [&](uint32_t srcAddr, uint32_t qwCount)
                 {
@@ -1173,9 +1360,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                 }
                 else if (mode == 1)
                 {
-                    uint32_t tagAddr = m_ioRegisters[channelBase + 0x30];
-                    uint32_t asr0 = m_ioRegisters[channelBase + 0x40];
-                    uint32_t asr1 = m_ioRegisters[channelBase + 0x50];
+                    uint32_t tagAddr = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x30]);
+                    uint32_t asr0 = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x40]);
+                    uint32_t asr1 = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x50]);
                     uint32_t asp = (chcr >> 4) & 0x3u;
                     const bool tieEnabled = (chcr & (1u << 7)) != 0u;
                     const int kMaxChainTags = 4096;
@@ -1216,7 +1403,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         }
                     };
 
-                    auto appendCompactVif1TagData = [&](uint32_t localTagAddr, uint32_t qwCount)
+                    auto appendVifTagData = [&](uint32_t localTagAddr)
                     {
                         uint32_t tagPhys = 0u;
                         const bool tagScratch = isScratchpad(localTagAddr);
@@ -1227,13 +1414,20 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         if (tagPhys + 16u > localMax)
                             return;
 
-                        // VIF packet helpers embed 8 bytes of VIF stream in the DMAtag's upper half.
+                        // CHCR.TTE sends the DMAtag's upper 64 bits to the channel before
+                        // the tag payload. VIF chains use those bytes for two VIFcodes.
                         chainBuf.insert(chainBuf.end(), localBase + tagPhys + 8u, localBase + tagPhys + 16u);
-                        appendData(localTagAddr + 16u, qwCount);
                     };
+
+                    const bool isVifChannel =
+                        channelBase == 0x10009000u || channelBase == 0x10008000u;
+                    const bool transferTagData = isVifChannel && (chcr & 0x40u) != 0u;
 
                     int tagsProcessed = 0;
                     uint32_t lastTagUpper = (chcr >> 16) & 0xFFFFu;
+                    bool stalled = false;
+                    if (m_stalledDrainChannel == channelBase)
+                        m_stalledDrainChannel = 0u;
 
                     while (tagsProcessed < kMaxChainTags)
                     {
@@ -1268,7 +1462,10 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         uint16_t tagQwc = static_cast<uint16_t>(tag & 0xFFFF);
                         uint32_t id = static_cast<uint32_t>((tag >> 28) & 0x7);
                         const bool irq = ((tag >> 31) & 0x1ull) != 0ull;
-                        uint32_t addr = static_cast<uint32_t>((tag >> 32) & 0x7FFFFFFF);
+                        const uint32_t rawAddr = static_cast<uint32_t>(tag >> 32);
+                        uint32_t addr = ps2DmacAddressToEe(rawAddr);
+                        if (addr == rawAddr)
+                            addr &= 0x7FFFFFFFu;
                         lastTagUpper = static_cast<uint32_t>((tag >> 16) & 0xFFFFu);
                         ++tagsProcessed;
 
@@ -1340,25 +1537,27 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                             break;
                         }
 
-                        const bool compactVifLocalTag =
-                            (channelBase == 0x10009000u || channelBase == 0x10008000u) &&
-                            (id == 1u || id == 2u || id == 5u || id == 6u || id == 7u);
-                        if (compactVifLocalTag)
-                            appendCompactVif1TagData(currentTagAddr, 0u);
+                        if (id == 4u && hasPayload && dmaStallBlocks(channelBase, dataAddr, tagQwc))
+                        {
+                            // REFS reads past what the stall source has written: park on this tag until D_STADR moves.
+                            tagAddr = currentTagAddr;
+                            stalled = true;
+                            break;
+                        }
+
+                        if (transferTagData)
+                            appendVifTagData(currentTagAddr);
 
                         if (hasPayload)
-                        {
-                            if (compactVifLocalTag)
-                                appendData(currentTagAddr + 16u, tagQwc);
-                            else
-                                appendData(dataAddr, tagQwc);
-                        }
+                            appendData(dataAddr, tagQwc);
                         if (irq && tieEnabled)
                             endChain = true;
                         if (endChain)
                             break;
                     }
 
+                    if (stalled)
+                        m_stalledDrainChannel = channelBase;
                     m_ioRegisters[channelBase + 0x30] = tagAddr;
                     m_ioRegisters[channelBase + 0x40] = asr0;
                     m_ioRegisters[channelBase + 0x50] = asr1;
@@ -1422,9 +1621,417 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
     return false;
 }
 
+bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
+{
+    static constexpr uint32_t kSprFromChannel = 0x1000D000u;
+    static constexpr uint32_t kSprToChannel = 0x1000D400u;
+    if (channelBase != kSprFromChannel && channelBase != kSprToChannel)
+        return false;
+
+    const uint32_t mode = (chcr >> 2u) & 0x3u;
+    if (mode == 1u && channelBase == kSprToChannel)
+        return processToScratchpadChain(chcr);
+    if (mode != 0u)
+        return false;
+
+    const uint32_t qwc = m_ioRegisters[channelBase + 0x20u] & 0xFFFFu;
+    const uint32_t byteCount = qwc * 16u;
+    const uint32_t originalMadr = m_ioRegisters[channelBase + 0x10u] & 0x7FFFFFF0u;
+    const uint32_t originalSadr = m_ioRegisters[channelBase + 0x80u] & 0x3FF0u;
+
+    uint32_t mainOffset = 0u;
+    try
+    {
+        mainOffset = translateAddress(originalMadr);
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
+
+    if (mainOffset > PS2_RAM_SIZE || byteCount > PS2_RAM_SIZE - mainOffset)
+        return false;
+
+    const bool fromScratchpad = channelBase == kSprFromChannel;
+    uint32_t scratchOffset = originalSadr;
+    uint32_t bytesLeft = byteCount;
+    uint32_t copied = 0u;
+    while (bytesLeft != 0u)
+    {
+        const uint32_t scratchChunk = PS2_SCRATCHPAD_SIZE - scratchOffset;
+        const uint32_t chunk = std::min(bytesLeft, scratchChunk);
+        if (fromScratchpad)
+        {
+            std::memcpy(m_rdram + mainOffset + copied, m_scratchpad + scratchOffset, chunk);
+            markModified(mainOffset + copied, chunk);
+        }
+        else
+        {
+            std::memcpy(m_scratchpad + scratchOffset, m_rdram + mainOffset + copied, chunk);
+        }
+
+        copied += chunk;
+        bytesLeft -= chunk;
+        scratchOffset = (scratchOffset + chunk) & (PS2_SCRATCHPAD_SIZE - 1u);
+    }
+
+    m_ioRegisters[channelBase + 0x10u] = (originalMadr + byteCount) & 0x7FFFFFF0u;
+    m_ioRegisters[channelBase + 0x20u] = 0u;
+    m_ioRegisters[channelBase + 0x80u] = (originalSadr + byteCount) & 0x3FF0u;
+    completeDmacChannel(channelBase, fromScratchpad ? 8u : 9u);
+    if (fromScratchpad)
+        advanceDmaStallAddress(kStallSourceFromSpr, mainOffset + byteCount);
+    return true;
+}
+
+bool PS2Memory::dmaStallBlocks(uint32_t channelBase, uint32_t dataAddr, uint32_t qwc)
+{
+    // D_CTRL.STD names the drain channel that honours D_STADR; REFS tags on it wait for the source.
+    static constexpr uint32_t kDCtrl = 0x1000E000u;
+    static constexpr uint32_t kDStadr = 0x1000E020u;
+    const uint32_t dctrl = m_ioRegisters.count(kDCtrl) ? m_ioRegisters[kDCtrl] : 0u;
+    const uint32_t drain = (dctrl >> 6u) & 0x3u;
+    const bool isDrain = (drain == 1u && channelBase == 0x10009000u) || (drain == 2u && channelBase == 0x1000A000u) ||
+                         (drain == 3u && channelBase == 0x1000C400u);
+    if (!isDrain || ((dctrl >> 4u) & 0x3u) == 0u || isScratchpad(dataAddr))
+        return false;
+    uint32_t phys = 0u;
+    try
+    {
+        phys = translateAddress(dataAddr);
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
+    const uint32_t stadr = (m_ioRegisters.count(kDStadr) ? m_ioRegisters[kDStadr] : 0u) & 0x7FFFFFF0u;
+    return phys + qwc * 16u > stadr;
+}
+
+void PS2Memory::advanceDmaStallAddress(uint32_t sourceChannel, uint32_t physicalEnd)
+{
+    static constexpr uint32_t kDCtrl = 0x1000E000u;
+    static constexpr uint32_t kDStadr = 0x1000E020u;
+    const uint32_t dctrl = m_ioRegisters.count(kDCtrl) ? m_ioRegisters[kDCtrl] : 0u;
+    if (((dctrl >> 4u) & 0x3u) != sourceChannel)
+        return;
+    m_ioRegisters[kDStadr] = physicalEnd & 0x7FFFFFF0u;
+    if (m_stalledDrainChannel == 0u)
+        return;
+    // Re-issue the parked chain from its TADR; it picks up from the REFS tag it stopped on.
+    const uint32_t channel = m_stalledDrainChannel;
+    m_stalledDrainChannel = 0u;
+    if ((m_ioRegisters[channel] & 0x100u) != 0u)
+        writeIORegister(channel, m_ioRegisters[channel]);
+}
+
+bool PS2Memory::processToScratchpadChain(uint32_t chcr)
+{
+    // libmpeg gathers motion-compensation reference blocks with a toSPR source chain, one ref tag per row.
+    static constexpr uint32_t kSprToChannel = 0x1000D400u;
+    uint32_t tadr = m_ioRegisters[kSprToChannel + 0x30u];
+    uint32_t madr = m_ioRegisters[kSprToChannel + 0x10u];
+    uint32_t sadr = m_ioRegisters[kSprToChannel + 0x80u] & 0x3FF0u;
+    uint32_t asr[2] = {m_ioRegisters[kSprToChannel + 0x40u], m_ioRegisters[kSprToChannel + 0x50u]};
+    uint32_t asp = (chcr >> 4u) & 0x3u;
+    const bool tagInterrupts = (chcr & (1u << 7)) != 0u;
+
+    for (int tags = 0; tags < 65536; ++tags)
+    {
+        std::vector<uint8_t> tagBytes;
+        if (!appendDmaSource(tadr, 16u, tagBytes))
+            break;
+        uint64_t tag = 0;
+        std::memcpy(&tag, tagBytes.data(), sizeof(tag));
+        const uint32_t tagQwc = static_cast<uint32_t>(tag & 0xFFFFu);
+        const uint32_t id = static_cast<uint32_t>((tag >> 28u) & 0x7u);
+        const uint32_t addr = static_cast<uint32_t>(tag >> 32u);
+        bool end = false;
+        switch (id)
+        {
+        case 0: // refe
+            madr = addr;
+            tadr += 16u;
+            end = true;
+            break;
+        case 1: // cnt
+            madr = tadr + 16u;
+            tadr = madr + tagQwc * 16u;
+            break;
+        case 2: // next
+            madr = tadr + 16u;
+            tadr = addr;
+            break;
+        case 3: // ref
+        case 4: // refs
+            madr = addr;
+            tadr += 16u;
+            break;
+        case 5: // call
+            madr = tadr + 16u;
+            if (asp < 2u)
+                asr[asp++] = madr + tagQwc * 16u;
+            tadr = addr;
+            break;
+        case 6: // ret
+            madr = tadr + 16u;
+            if (asp > 0u)
+                tadr = asr[--asp];
+            else
+                end = true;
+            break;
+        default: // end
+            madr = tadr + 16u;
+            end = true;
+            break;
+        }
+
+        std::vector<uint8_t> data;
+        if (tagQwc != 0u && !appendDmaSource(madr, tagQwc * 16u, data))
+            break;
+        for (size_t offset = 0; offset < data.size(); offset += 16u)
+        {
+            std::memcpy(m_scratchpad + sadr, data.data() + offset, 16u);
+            sadr = (sadr + 16u) & (PS2_SCRATCHPAD_SIZE - 1u);
+        }
+        madr += tagQwc * 16u;
+        if (end || (tagInterrupts && ((tag >> 31u) & 1u) != 0u))
+            break;
+    }
+
+    m_ioRegisters[kSprToChannel + 0x10u] = madr;
+    m_ioRegisters[kSprToChannel + 0x20u] = 0u;
+    m_ioRegisters[kSprToChannel + 0x30u] = tadr;
+    m_ioRegisters[kSprToChannel + 0x40u] = asr[0];
+    m_ioRegisters[kSprToChannel + 0x50u] = asr[1];
+    m_ioRegisters[kSprToChannel + 0x80u] = sadr;
+    m_ioRegisters[kSprToChannel] = (chcr & ~0x30u) | (asp << 4u);
+    completeDmacChannel(kSprToChannel, 9u);
+    return true;
+}
+
+bool PS2Memory::appendDmaSource(uint32_t address, uint32_t bytes, std::vector<uint8_t> &out) const
+{
+    const uint32_t eeAddress = ps2DmacAddressToEe(address);
+    const bool scratch = isScratchpad(eeAddress);
+    uint32_t offset = 0u;
+    try
+    {
+        offset = const_cast<PS2Memory *>(this)->translateAddress(eeAddress);
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
+    const uint8_t *base = scratch ? m_scratchpad : m_rdram;
+    const uint32_t limit = scratch ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+    if (offset > limit || bytes > limit - offset)
+        return false;
+    out.insert(out.end(), base + offset, base + offset + bytes);
+    return true;
+}
+
+bool PS2Memory::tryStartIpuDma(uint32_t channelBase, uint32_t chcr)
+{
+    static constexpr uint32_t kFromIpu = 0x1000B000u;
+    static constexpr uint32_t kToIpu = 0x1000B400u;
+    if (channelBase == kFromIpu)
+    {
+        // Real IPU output trails the CPU, so games re-arm fromIPU before any data moves; drain lazily.
+        return true;
+    }
+    if (channelBase != kToIpu)
+        return false;
+
+    // The channel stays live: the IPU pulls quadwords as its FIFO drains (see pullToIpu).
+    m_toIpuLastTag = false;
+    m_ipu.inputAvailable();
+    return true;
+}
+
+size_t PS2Memory::pullToIpu(uint8_t *destination, size_t maxQuadwords)
+{
+    static constexpr uint32_t kToIpu = 0x1000B400u;
+    size_t moved = 0;
+    // Same bounds rules as appendDmaSource, without a heap buffer per quadword.
+    auto source = [this](uint32_t address) -> const uint8_t *
+    {
+        const uint32_t eeAddress = ps2DmacAddressToEe(address);
+        const bool scratch = isScratchpad(eeAddress);
+        uint32_t offset = 0u;
+        try
+        {
+            offset = translateAddress(eeAddress);
+        }
+        catch (const std::exception &)
+        {
+            return nullptr;
+        }
+        const uint32_t limit = scratch ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+        if (offset > limit || 16u > limit - offset)
+            return nullptr;
+        return (scratch ? m_scratchpad : m_rdram) + offset;
+    };
+    for (int guard = 0; moved < maxQuadwords && guard < 4096; ++guard)
+    {
+        uint32_t &chcr = m_ioRegisters[kToIpu];
+        if ((chcr & 0x100u) == 0u)
+            break;
+        uint32_t &madr = m_ioRegisters[kToIpu + 0x10u];
+        uint32_t &qwc = m_ioRegisters[kToIpu + 0x20u];
+        uint32_t &tadr = m_ioRegisters[kToIpu + 0x30u];
+        const bool chain = ((chcr >> 2u) & 0x3u) == 1u;
+
+        if ((qwc & 0xFFFFu) == 0u)
+        {
+            if (!chain || m_toIpuLastTag)
+            {
+                completeDmacChannel(kToIpu, 4u);
+                break;
+            }
+            const uint8_t *tagBytes = source(tadr);
+            if (!tagBytes)
+            {
+                completeDmacChannel(kToIpu, 4u);
+                break;
+            }
+            uint64_t tag = 0;
+            std::memcpy(&tag, tagBytes, sizeof(tag));
+            const uint32_t tagQwc = static_cast<uint32_t>(tag & 0xFFFFu);
+            const uint32_t id = static_cast<uint32_t>((tag >> 28u) & 0x7u);
+            const uint32_t addr = static_cast<uint32_t>(tag >> 32u);
+            uint32_t asp = (chcr >> 4u) & 0x3u;
+            switch (id)
+            {
+            case 0: // refe
+                madr = addr;
+                tadr += 16u;
+                m_toIpuLastTag = true;
+                break;
+            case 1: // cnt
+                madr = tadr + 16u;
+                tadr = madr + tagQwc * 16u;
+                break;
+            case 2: // next
+                madr = tadr + 16u;
+                tadr = addr;
+                break;
+            case 3: // ref
+            case 4: // refs
+                madr = addr;
+                tadr += 16u;
+                break;
+            case 5: // call
+                madr = tadr + 16u;
+                if (asp < 2u)
+                    m_ioRegisters[kToIpu + 0x40u + asp++ * 0x10u] = madr + tagQwc * 16u;
+                tadr = addr;
+                break;
+            case 6: // ret
+                madr = tadr + 16u;
+                if (asp > 0u)
+                    tadr = m_ioRegisters[kToIpu + 0x40u + --asp * 0x10u];
+                else
+                    m_toIpuLastTag = true;
+                break;
+            default: // end
+                madr = tadr + 16u;
+                m_toIpuLastTag = true;
+                break;
+            }
+            // The tag's upper half lands in CHCR.TAG, as on hardware.
+            chcr = (chcr & 0xFFCFu) | (asp << 4u) | (static_cast<uint32_t>(tag) & 0xFFFF0000u);
+            if (((tag >> 31u) & 1u) != 0u && (chcr & (1u << 7)) != 0u)
+                m_toIpuLastTag = true;
+            qwc = (qwc & 0xFFFF0000u) | tagQwc;
+            continue;
+        }
+
+        const uint8_t *quadword = source(madr);
+        if (!quadword)
+        {
+            completeDmacChannel(kToIpu, 4u);
+            break;
+        }
+        std::memcpy(destination + moved * 16u, quadword, 16u);
+        ++moved;
+        madr += 16u;
+        qwc = (qwc & 0xFFFF0000u) | ((qwc & 0xFFFFu) - 1u);
+    }
+    return moved;
+}
+
+void PS2Memory::serviceIpuDma()
+{
+    static constexpr uint32_t kFromIpu = 0x1000B000u;
+    uint32_t &chcr = m_ioRegisters[kFromIpu];
+    if ((chcr & 0x100u) == 0u)
+        return;
+    uint32_t &madr = m_ioRegisters[kFromIpu + 0x10u];
+    uint32_t &qwc = m_ioRegisters[kFromIpu + 0x20u];
+    // fromIPU stays active until the decoder has produced the requested quadwords.
+    uint32_t drainedTo = 0u;
+    while ((qwc & 0xFFFFu) != 0u && m_ipu.outputBytes() >= 16u)
+    {
+        alignas(16) uint8_t quadword[16];
+        m_ipu.takeOutput(quadword, sizeof(quadword));
+        const uint32_t eeAddress = ps2DmacAddressToEe(madr);
+        const bool scratch = isScratchpad(eeAddress);
+        const uint32_t offset = translateAddress(eeAddress);
+        uint8_t *base = scratch ? m_scratchpad : m_rdram;
+        const uint32_t limit = scratch ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+        if (offset + 16u > limit)
+            break;
+        std::memcpy(base + offset, quadword, sizeof(quadword));
+        if (!scratch)
+            markModified(offset, sizeof(quadword));
+        madr += 16u;
+        qwc = (qwc & 0xFFFF0000u) | ((qwc & 0xFFFFu) - 1u);
+        if (!scratch)
+            drainedTo = offset + 16u;
+    }
+    if (drainedTo != 0u)
+        advanceDmaStallAddress(kStallSourceFromIpu, drainedTo);
+    if ((qwc & 0xFFFFu) == 0u)
+        completeDmacChannel(kFromIpu, 3u);
+}
+
+void PS2Memory::completeDmacChannel(uint32_t channelBase, uint32_t cause)
+{
+    static constexpr uint32_t kDStat = 0x1000E010u;
+    m_ioRegisters[channelBase] &= ~0x100u;
+
+    uint32_t dstat = m_ioRegisters.count(kDStat) ? m_ioRegisters[kDStat] : 0u;
+    dstat |= 1u << cause;
+    const uint32_t status = dstat & 0x3FFu;
+    const uint32_t mask = (dstat >> 16u) & 0x3FFu;
+    if ((status & mask) != 0u)
+        dstat |= 1u << 31u;
+    else
+        dstat &= ~(1u << 31u);
+    m_ioRegisters[kDStat] = dstat;
+    queueCompletedDmacCause(cause);
+}
+
 void PS2Memory::processPendingTransfers()
 {
     const bool hadGif = !m_pendingGifTransfers.empty();
+    uint32_t observedGifQwc = 0u;
+    for (const auto &transfer : m_pendingGifTransfers)
+    {
+        const uint64_t transferQwc = !transfer.chainData.empty()
+                                         ? (transfer.chainData.size() / 16u)
+                                         : transfer.qwc;
+        observedGifQwc = static_cast<uint32_t>(std::min<uint64_t>(16u, static_cast<uint64_t>(observedGifQwc) + transferQwc));
+    }
+    if (observedGifQwc != 0u)
+    {
+        constexpr uint32_t kGifStat = 0x10003020u;
+        constexpr uint32_t kGifFqcMask = 0x1F000000u;
+        uint32_t &gifStat = m_ioRegisters[kGifStat];
+        gifStat = (gifStat & ~kGifFqcMask) | (observedGifQwc << 24u);
+    }
+
     for (size_t idx = 0; idx < m_pendingGifTransfers.size(); ++idx)
     {
         auto &p = m_pendingGifTransfers[idx];
@@ -1628,7 +2235,7 @@ void PS2Memory::processPendingTransfers()
         m_ioRegisters[D_STAT] = dstat;
     };
 
-    if (hadGif)
+    if (hadGif && m_stalledDrainChannel != GIF_CHANNEL)
     {
         raiseDStatChannel(2u); // GIF channel
         queueCompletedDmacCause(2u);
@@ -1642,7 +2249,7 @@ void PS2Memory::processPendingTransfers()
         m_ioRegisters[VIF0_CHANNEL + 0x00] &= ~0x100u;
         m_ioRegisters[VIF0_CHANNEL + 0x20] = 0;
     }
-    if (hadVif1)
+    if (hadVif1 && m_stalledDrainChannel != VIF1_CHANNEL)
     {
         raiseDStatChannel(1u); // VIF1 channel
         queueCompletedDmacCause(1u);
@@ -1766,10 +2373,12 @@ bool PS2Memory::tryProcessNativeGifImageUploadChain(GS &gs, uint32_t tadr, uint3
     if (dctrlIt != m_ioRegisters.end() && ((dctrlIt->second & 0x1u) == 0u))
         return false;
 
-    auto resolveContiguous = [&](uint32_t guestAddr, uint32_t bytes, const uint8_t *&out) -> bool
+    auto resolveContiguous = [&](uint32_t dmaAddr, uint32_t bytes, const uint8_t *&out) -> bool
     {
         try
         {
+            // Tag addresses come straight from DMA tags, where bit 31 selects scratchpad.
+            const uint32_t guestAddr = ps2DmacAddressToEe(dmaAddr);
             const bool scratch = isScratchpad(guestAddr);
             const uint32_t phys = translateAddress(guestAddr);
             const uint8_t *base = scratch ? m_scratchpad : m_rdram;
@@ -1886,6 +2495,8 @@ bool PS2Memory::tryProcessNativeGifImageUploadChain(GS &gs, uint32_t tadr, uint3
     uint32_t imageDataAddr = 0u;
     uint32_t finalTadr = payloadTagAddr;
     uint32_t lastTagUpper = payloadTag.upper;
+    if (payloadTag.id == 4u && dmaStallBlocks(GIF_CHANNEL, ps2DmacAddressToEe(payloadTag.addr), payloadTag.qwc))
+        return false; // let the general chain walker park on the stall
     if (payloadTag.id == 3u || payloadTag.id == 4u)
     {
         imageDataAddr = payloadTag.addr;
@@ -1958,10 +2569,12 @@ bool PS2Memory::tryProcessNativeGifPackedChain(GS &gs, uint32_t tadr, uint32_t c
     if (dctrlIt != m_ioRegisters.end() && ((dctrlIt->second & 0x1u) == 0u))
         return false;
 
-    auto resolveContiguous = [&](uint32_t guestAddr, uint32_t bytes, const uint8_t *&out) -> bool
+    auto resolveContiguous = [&](uint32_t dmaAddr, uint32_t bytes, const uint8_t *&out) -> bool
     {
         try
         {
+            // Tag addresses come straight from DMA tags, where bit 31 selects scratchpad.
+            const uint32_t guestAddr = ps2DmacAddressToEe(dmaAddr);
             const bool scratch = isScratchpad(guestAddr);
             const uint32_t phys = translateAddress(guestAddr);
             const uint8_t *base = scratch ? m_scratchpad : m_rdram;
@@ -2026,6 +2639,26 @@ int PS2Memory::pollDmaRegisters()
 
 uint32_t PS2Memory::readIORegister(uint32_t address)
 {
+    size_t timerIndex = 0u;
+    uint32_t timerOffset = 0u;
+    if (decodeEeTimerRegister(address, timerIndex, timerOffset))
+    {
+        const EeTimer &timer = m_eeTimers[timerIndex];
+        switch (timerOffset)
+        {
+        case kEeTimerCountOffset:
+            return timer.count & 0xFFFFu;
+        case kEeTimerModeOffset:
+            return timer.mode & (kEeTimerModeConfigMask | kEeTimerModeStatusMask);
+        case kEeTimerCompareOffset:
+            return timer.compare & 0xFFFFu;
+        case kEeTimerHoldOffset:
+            return timer.hold & 0xFFFFu;
+        default:
+            return 0u;
+        }
+    }
+
     if (isGsPrivReg(address))
     {
         // NB: unreachable from read8/16/32/64 today, same reasoning as the write
@@ -2043,44 +2676,47 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
         return 0u;
     }
 
-    if (address >= 0x10002000 && address <= 0x10002030)
+    if (address >= Ps2Ipu::kRegCmd && address < Ps2Ipu::kRegTop + 0x10u)
     {
-        uint32_t val = 0;
-        switch (address)
-        {
-        case 0x10002000:
-            val = m_ioRegisters[address];
-            break;
-        case 0x10002010:
-            val = m_ioRegisters[address] & ~(1u << 31);
-            break;
-        case 0x10002020:
-        case 0x10002030:
-            val = m_ioRegisters[address];
-            break;
-        default:
-            val = 0;
-            break;
-        }
-        return val;
+        // Pollers wait for BUSY to clear, which needs fromIPU to keep draining output.
+        serviceIpuDma();
+        return m_ipu.readRegister(address);
     }
+
+    if (address == 0x1000E010u || (address >= 0x1000B000u && address < 0x1000B040u))
+    {
+        serviceIpuDma();
+    }
+
+    if (address == 0x10003020u) // GIF_STAT
+    {
+        uint32_t stat = m_ioRegisters.count(address) ? m_ioRegisters[address] : 0u;
+        const uint32_t mode = m_ioRegisters.count(0x10003010u) ? m_ioRegisters[0x10003010u] : 0u;
+        const uint32_t ctrl = m_ioRegisters.count(0x10003000u) ? m_ioRegisters[0x10003000u] : 0u;
+
+        // M3R and IMT mirror GIF_MODE, PSE mirrors GIF_CTRL, and M3P is the
+        // effective PATH3 mask controlled by the VIF1 MSKPATH3 command.
+        stat = (stat & ~0xFu) |
+               (mode & 0x1u) |
+               (m_path3Masked ? 0x2u : 0u) |
+               (mode & 0x4u) |
+               (ctrl & 0x8u);
+        return stat;
+    }
+
     if (address >= 0x10000000 && address < 0x10010000)
     {
-        if (address >= 0x10000000 && address < 0x10000100)
-        {
-            if (isEeTimer0Register(address))
-            {
-                if (address == kEeTimer0Count)
-                {
-                    updateEeTimer0Counter();
-                }
-                auto timerIt = m_ioRegisters.find(address);
-                return timerIt != m_ioRegisters.end() ? timerIt->second : 0u;
-            }
-        }
-
         if (address >= 0x10008000 && address < 0x1000F000)
         {
+            // IPU channels finish only when the decoder has consumed or produced the data, so report STR as-is.
+            if (address == 0x1000B000u || address == 0x1000B400u)
+            {
+                serviceIpuDma();
+                return m_ioRegisters[address];
+            }
+            // A drain parked on DMAC stall control is genuinely still running.
+            if (address == m_stalledDrainChannel)
+                return m_ioRegisters[address];
             if ((address & 0xFF) == 0x00)
             {
                 uint32_t channelStatus = m_ioRegisters[address] & ~0x100u;
