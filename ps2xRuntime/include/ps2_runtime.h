@@ -337,6 +337,8 @@ public:
     bool replaceFunction(uint32_t address, RecompiledFunction func);
     // TODO remove this later need to update all tests
     bool registerFunction(uint32_t address, RecompiledFunction func);
+    // Replace a range of function table entries (halogen-specific: batch stub application)
+    bool replaceFunctionRange(uint32_t startAddress, uint32_t endAddress, RecompiledFunction func);
     RecompiledFunction lookupFunction(uint32_t address);
     bool hasFunction(uint32_t address) const;
     bool dispatchGuestBranch(uint8_t *rdram,
@@ -392,6 +394,9 @@ public:
 
     void requestStop();
     bool isStopRequested() const;
+    // Halogen-specific: make WaitSema return immediately (non-blocking) for headless mode
+    void setHeadlessNoBlockSema(bool enabled);
+    bool isHeadlessNoBlockSema() const;
 
     EeScheduler &eeScheduler();
     const EeScheduler &eeScheduler() const;
@@ -522,6 +527,7 @@ private:
     std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
     std::atomic<uint32_t> m_missingFunctionReports{0};
     std::atomic<bool> m_stopRequested{false};
+    bool m_headlessNoBlockSema = false;
     DebugUiCallback m_debugUiInitCallback = nullptr;
     DebugUiCallback m_debugUiDrawCallback = nullptr;
     DebugUiCallback m_debugUiShutdownCallback = nullptr;

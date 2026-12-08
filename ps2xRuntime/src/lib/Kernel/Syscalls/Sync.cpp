@@ -108,6 +108,12 @@ namespace ps2_syscalls
 
     void WaitSema(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        // Halogen headless: skip blocking on semaphores entirely
+        if (runtime && runtime->isHeadlessNoBlockSema())
+        {
+            setReturnS32(ctx, static_cast<int>(getRegU32(ctx, 4)));
+            return;
+        }
         scheduler(rdram, ctx, runtime).waitSemaphore(static_cast<int>(getRegU32(ctx, 4)));
     }
 

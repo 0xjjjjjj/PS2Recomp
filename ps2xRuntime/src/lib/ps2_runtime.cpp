@@ -1193,6 +1193,39 @@ bool PS2Runtime::registerFunction(uint32_t address, RecompiledFunction func)
     return replaceFunction(address, func);
 }
 
+bool PS2Runtime::replaceFunctionRange(uint32_t startAddress, uint32_t endAddress, RecompiledFunction func)
+{
+    uint32_t startSlot = 0u, endSlot = 0u;
+    if (!generatedFunctionTableSlot(startAddress, startSlot))
+    {
+        std::cerr << "[function-table] cannot replace range: start address 0x" << std::hex << startAddress
+                  << " outside generated dense table [0x" << g_ps2RecompiledFunctionTableBase
+                  << ", 0x" << g_ps2RecompiledFunctionTableEnd << ")"
+                  << std::dec << std::endl;
+        return false;
+    }
+    if (!generatedFunctionTableSlot(endAddress, endSlot))
+    {
+        std::cerr << "[function-table] cannot replace range: end address 0x" << std::hex << endAddress
+                  << " outside generated dense table [0x" << g_ps2RecompiledFunctionTableBase
+                  << ", 0x" << g_ps2RecompiledFunctionTableEnd << ")"
+                  << std::dec << std::endl;
+        return false;
+    }
+    if (endSlot < startSlot)
+    {
+        std::cerr << "[function-table] replaceFunctionRange: end slot < start slot for 0x"
+                  << std::hex << startAddress << " - 0x" << endAddress << std::dec << std::endl;
+        return false;
+    }
+    for (uint32_t s = startSlot; s <= endSlot; ++s)
+    {
+        g_ps2RecompiledFunctionTable[s] = func;
+    }
+    return true;
+}
+
+
 bool PS2Runtime::hasFunction(uint32_t address) const
 {
     uint32_t slot = 0u;
@@ -2300,6 +2333,18 @@ bool PS2Runtime::isStopRequested() const
     return m_stopRequested.load(std::memory_order_relaxed);
 }
 
+
+void PS2Runtime::setHeadlessNoBlockSema(bool enabled)
+{
+    m_headlessNoBlockSema = enabled;
+}
+
+bool PS2Runtime::isHeadlessNoBlockSema() const
+{
+    return m_headlessNoBlockSema;
+}
+
+
 EeScheduler &PS2Runtime::eeScheduler()
 {
     return *m_eeScheduler;
@@ -2314,11 +2359,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
 {
     m_eeScheduler->postEvent(event);
 }
-
 bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
 {
     return m_eeScheduler->checkpointDue(cycles);
 }
+
+
 
 [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
 {
