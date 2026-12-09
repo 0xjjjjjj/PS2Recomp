@@ -965,6 +965,13 @@ namespace ps2recomp
 
             m_functions = m_elfParser->extractFunctions();
             m_symbols = m_elfParser->extractSymbols();
+            for (const auto &sym : m_symbols)
+            {
+                if (sym.isFunction && !sym.isImported && !sym.isExported && sym.size > 0)
+                {
+                    m_localFunctionStarts.insert(sym.address);
+                }
+            }
             m_sections = m_elfParser->getSections();
             m_relocations = m_elfParser->getRelocations();
             collectCorrectnessCriticalFunctionStarts();
@@ -2314,6 +2321,11 @@ namespace ps2recomp
         return m_skipFunctions.contains(function.name);
     }
 
+    bool PS2Recompiler::isLocallyDefinedFunctionStart(uint32_t start) const
+    {
+        return m_localFunctionStarts.contains(start);
+    }
+
     bool PS2Recompiler::isStubFunction(const Function &function) const
     {
         if (m_stubFunctionStarts.contains(function.start))
@@ -2325,6 +2337,17 @@ namespace ps2recomp
         {
             return true;
         }
+
+        // The built-in runtime call list is a name heuristic for SDK imports,
+        // which are global (or undefined) symbols in the ELF. A locally-defined
+        // function that happens to share a call-list name (e.g. a game's own
+        // `_sceFsSemInit`) is real guest code: stubbing it by name silently
+        // drops the function body and replaces it with a runtime stub.
+        if (isLocallyDefinedFunctionStart(function.start))
+        {
+            return false;
+        }
+
         return ps2_runtime_calls::isStubName(function.name);
     }
 
