@@ -549,18 +549,23 @@ namespace ps2_syscalls
         const uint32_t heapBase = (heapBaseRaw + 0xFu) & ~0xFu;
 
         // Silent Hill and other games often pass -1 (0xFFFFFFFF) to mean "rest of RAM".
-        static constexpr uint32_t kDefaultGuestHeapEnd = PS2_RAM_SIZE - 0x10000u;
-        uint32_t heapLimit = kDefaultGuestHeapEnd;
+        // The default end is the runtime's guest heap hard cap, which per-game
+        // overrides (game_overrides) may raise; without a runtime, fall back to
+        // the built-in value.
+        const uint32_t defaultHeapEnd = (runtime != nullptr)
+                                            ? runtime->guestHeapHardLimit()
+                                            : (PS2_RAM_SIZE - 0x10000u);
+        uint32_t heapLimit = defaultHeapEnd;
 
         if (heapSize != 0u && heapSize != 0xFFFFFFFFu)
         {
             const uint64_t candidate = static_cast<uint64_t>(heapBase) + static_cast<uint64_t>(heapSize);
-            heapLimit = static_cast<uint32_t>(std::min<uint64_t>(candidate, kDefaultGuestHeapEnd));
+            heapLimit = static_cast<uint32_t>(std::min<uint64_t>(candidate, defaultHeapEnd));
         }
 
         if (heapLimit <= heapBase)
         {
-            heapLimit = kDefaultGuestHeapEnd;
+            heapLimit = defaultHeapEnd;
         }
 
         if (runtime)

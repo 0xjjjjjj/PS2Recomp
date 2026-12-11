@@ -386,6 +386,13 @@ public:
     uint32_t guestHeapBase() const;
     uint32_t guestHeapEnd() const;
     uint32_t guestHeapLimit() const;
+    // Per-game memory layout override, applied from a game_overrides ApplyFn
+    // during loadElf (before the guest's SetupHeap runs). Replaces the
+    // built-in guest heap hard cap and re-pins the async callback stack pool
+    // to [asyncFloor, asyncTop).
+    void setGuestMemoryLayout(uint32_t heapHardLimit, uint32_t asyncFloor, uint32_t asyncTop);
+    uint32_t guestHeapHardLimit() const;
+    bool hasGuestMemoryLayoutOverride() const;
     uint32_t reserveAsyncCallbackStack(uint32_t size, uint32_t alignment = 16u);
     // Keeps async callback stacks out of [base, end), e.g. a main-thread stack placed at the top of RAM.
     void excludeAsyncCallbackStackRange(uint32_t base, uint32_t end);
@@ -523,6 +530,8 @@ private:
     bool m_guestHeapConfigured = false;
     uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
     uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
+    bool m_guestMemoryLayoutOverride = false;
+    uint32_t m_guestHeapHardLimit = 0x01F00000u;
 
     std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
     std::atomic<uint32_t> m_missingFunctionReports{0};

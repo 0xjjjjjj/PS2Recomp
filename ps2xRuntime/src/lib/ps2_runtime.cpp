@@ -1744,13 +1744,13 @@ uint32_t PS2Runtime::clampGuestHeapBase(uint32_t guestBase) const
     {
         normalized &= PS2_RAM_MASK;
     }
-    const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+    const uint32_t hardLimit = guestHeapHardLimit();
     return std::min(normalized, hardLimit);
 }
 
 uint32_t PS2Runtime::clampGuestHeapLimit(uint32_t guestLimit) const
 {
-    const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+    const uint32_t hardLimit = guestHeapHardLimit();
     if (guestLimit == 0u || guestLimit > hardLimit)
     {
         return hardLimit;
@@ -1936,6 +1936,55 @@ void PS2Runtime::configureGuestHeap(uint32_t guestBase, uint32_t guestLimit)
     }
     m_guestHeapSuggestedBase = normalizedBase;
     resetGuestHeapLocked(normalizedBase, guestLimit);
+}
+
+void PS2Runtime::setGuestMemoryLayout(uint32_t heapHardLimit, uint32_t asyncFloor, uint32_t asyncTop)
+{
+    if (heapHardLimit > PS2_RAM_SIZE)
+    {
+        heapHardLimit = PS2_RAM_SIZE;
+    }
+    if (asyncTop > PS2_RAM_SIZE)
+    {
+        asyncTop = PS2_RAM_SIZE;
+    }
+    if (asyncFloor > asyncTop)
+    {
+        asyncFloor = asyncTop;
+    }
+
+    m_guestMemoryLayoutOverride = true;
+    m_guestHeapHardLimit = heapHardLimit;
+
+    {
+        std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+        if (m_guestHeapLimit > heapHardLimit)
+        {
+            m_guestHeapLimit = heapHardLimit;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+        m_asyncCallbackStackFloor = asyncFloor;
+        m_asyncCallbackStackTop = asyncTop;
+    }
+
+    RUNTIME_LOG("[guest-mem-layout] override: heapLimit=0x" << std::hex << heapHardLimit
+                  << " async=[0x" << asyncFloor << ", 0x" << asyncTop << ")");
+}
+
+uint32_t PS2Runtime::guestHeapHardLimit() const
+{
+    if (m_guestMemoryLayoutOverride)
+    {
+        return m_guestHeapHardLimit;
+    }
+    return std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+}
+
+bool PS2Runtime::hasGuestMemoryLayoutOverride() const
+{
+    return m_guestMemoryLayoutOverride;
 }
 
 uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
