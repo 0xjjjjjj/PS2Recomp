@@ -177,19 +177,16 @@ namespace ps2_stubs
         snapshot.mode = g_cdMode;
         snapshot.streamingLbn = g_cdStreamingLbn;
         snapshot.streamingEndLbn = g_cdStreamingEndLbn;
-        // The host-tree index and raw-image globals were replaced by the
-        // virtual disc (see Support.h); the debug panel keeps the fields, so
-        // report them as empty.
-        snapshot.nextPseudoLbn = 0;
-        snapshot.imageSizeBytes = 0;
-        snapshot.imageSizeValid = false;
+        snapshot.nextPseudoLbn = g_nextPseudoLbn;
+        snapshot.imageSizeBytes = g_cdImageSizeBytes;
+        snapshot.imageSizeValid = g_cdImageSizeValid;
         snapshot.cdRoot = getCdRootPath();
-        snapshot.cdImage = std::filesystem::path();
-        snapshot.imageSizePath = std::filesystem::path();
-        snapshot.leafIndexRoot = std::filesystem::path();
-        snapshot.leafIndexBuilt = false;
-        snapshot.leafIndexCount = 0;
-        snapshot.loosePathIndexCount = 0;
+        snapshot.cdImage = getCdImagePath();
+        snapshot.imageSizePath = g_cdImageSizePath;
+        snapshot.leafIndexRoot = g_cdLeafIndexRoot;
+        snapshot.leafIndexBuilt = g_cdLeafIndexBuilt;
+        snapshot.leafIndexCount = g_cdLeafIndex.size();
+        snapshot.loosePathIndexCount = g_cdLoosePathIndex.size();
 
         snapshot.files.reserve(g_cdFilesByKey.size());
         for (const auto &[key, entry] : g_cdFilesByKey)

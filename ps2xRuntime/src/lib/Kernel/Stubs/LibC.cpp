@@ -145,7 +145,9 @@ namespace ps2_stubs
                 break;
             }
 
-            ::memcpy(hostDest, hostSrc, chunk);
+            // Guest code (PS2 SDK era) calls memcpy on overlapping ranges
+            // relying on forward-copy semantics; memmove is the safe form.
+            ::memmove(hostDest, hostSrc, chunk);
             copied += chunk;
             curDst += chunk;
             curSrc += chunk;

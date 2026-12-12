@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
@@ -16,6 +18,7 @@
 namespace
 {
     constexpr uint32_t kCdSectorSize = 2048;
+    constexpr uint32_t kCdPseudoLbnStart = 0x00100000;
 
     struct CdFileEntry
     {
@@ -26,6 +29,14 @@ namespace
     };
 
     std::unordered_map<std::string, CdFileEntry> g_cdFilesByKey;
+    std::unordered_map<std::string, std::filesystem::path> g_cdLeafIndex;
+    std::unordered_map<std::string, std::filesystem::path> g_cdLoosePathIndex;
+    std::filesystem::path g_cdLeafIndexRoot;
+    bool g_cdLeafIndexBuilt = false;
+    uint32_t g_nextPseudoLbn = kCdPseudoLbnStart;
+    std::filesystem::path g_cdImageSizePath;
+    uint64_t g_cdImageSizeBytes = 0;
+    bool g_cdImageSizeValid = false;
     int32_t g_lastCdError = 0;
     uint32_t g_cdMode = 0;
     uint32_t g_cdStreamingLbn = 0;
@@ -105,6 +116,62 @@ namespace
         return path;
     }
 
+    std::string normalizeCdLooseNumericKey(std::string value)
+    {
+        value = toLowerAscii(stripIsoVersionSuffix(normalizePathSeparators(std::move(value))));
+        std::string normalized;
+        normalized.reserve(value.size());
+        for (std::size_t i = 0; i < value.size();)
+        {
+            if (!std::isdigit(static_cast<unsigned char>(value[i])))
+            {
+                normalized.push_back(value[i]);
+                ++i;
+                continue;
+            }
+
+            std::size_t end = i + 1;
+            while (end < value.size() && std::isdigit(static_cast<unsigned char>(value[end])))
+            {
+                ++end;
+            }
+
+            std::size_t firstNonZero = i;
+            while (firstNonZero + 1 < end && value[firstNonZero] == '0')
+            {
+                ++firstNonZero;
+            }
+
+            normalized.append(value, firstNonZero, end - firstNonZero);
+            i = end;
+        }
+
+        return normalized;
+    }
+
+    std::string cdLoosePathKeyFromRelative(const std::filesystem::path &relative)
+    {
+        const std::string normalized = normalizeCdPathNoPrefix(relative.generic_string());
+        if (normalized.empty())
+        {
+            throw std::runtime_error("cdLoosePathKeyFromRelative: normalized path is empty");
+        }
+
+        const std::filesystem::path relPath(normalized);
+        std::string parent = toLowerAscii(normalizePathSeparators(relPath.parent_path().generic_string()));
+        const std::string leaf = normalizeCdLooseNumericKey(relPath.filename().string());
+
+        if (parent.empty())
+        {
+            return leaf;
+        }
+        return parent + "/" + leaf;
+    }
+
+    std::string cdLoosePathKey(const std::string &ps2Path)
+    {
+        return cdLoosePathKeyFromRelative(std::filesystem::path(normalizeCdPathNoPrefix(ps2Path)));
+    }
 
     std::filesystem::path getCdRootPath()
     {
@@ -123,6 +190,11 @@ namespace
         return ec ? std::filesystem::path(".") : cwd.lexically_normal();
     }
 
+    std::filesystem::path getCdImagePath()
+    {
+        return PS2Runtime::getIoPaths().cdImage;
+    }
+
     // Single virtual-disc instance backing the EE-side sceCd* stubs: the host
     // disc tree laid out as an ISO9660 volume so lookups yield real LBNs that
     // readCdSectors can serve.
@@ -131,6 +203,30 @@ namespace
         static ps2x::iop::detail::VirtualDisc disc;
         disc.ensureBuilt(getCdRootPath());
         return disc;
+    }
+
+    bool tryGetCdImageTotalSectors(uint64_t &totalSectorsOut)
+    {
+        const std::filesystem::path imagePath = getCdImagePath();
+        if (imagePath.empty())
+        {
+            return false;
+        }
+
+        if (!g_cdImageSizeValid || g_cdImageSizePath != imagePath)
+        {
+            std::error_code ec;
+            g_cdImageSizeBytes = static_cast<uint64_t>(std::filesystem::file_size(imagePath, ec));
+            g_cdImageSizePath = imagePath;
+            g_cdImageSizeValid = !ec;
+        }
+        if (!g_cdImageSizeValid)
+        {
+            return false;
+        }
+
+        totalSectorsOut = g_cdImageSizeBytes / static_cast<uint64_t>(kCdSectorSize);
+        return true;
     }
 
 
@@ -154,6 +250,134 @@ namespace
             resolved /= std::filesystem::path(normalized);
         }
         return resolved.lexically_normal();
+    }
+
+    bool resolveCaseInsensitivePath(const std::filesystem::path &root,
+                                    const std::filesystem::path &relative,
+                                    std::filesystem::path &resolvedOut)
+    {
+        std::filesystem::path current = root;
+        for (const auto &component : relative)
+        {
+            const std::filesystem::path direct = current / component;
+            std::error_code ec;
+            if (std::filesystem::exists(direct, ec) && !ec)
+            {
+                current = direct;
+                continue;
+            }
+
+            bool matched = false;
+            const std::string needle = toLowerAscii(component.string());
+            std::error_code iterEc;
+            for (const auto &entry : std::filesystem::directory_iterator(current, iterEc))
+            {
+                if (iterEc)
+                {
+                    break;
+                }
+
+                const std::string candidate = toLowerAscii(entry.path().filename().string());
+                if (candidate == needle)
+                {
+                    current = entry.path();
+                    matched = true;
+                    break;
+                }
+            }
+
+            if (!matched)
+            {
+                return false;
+            }
+        }
+
+        std::error_code fileEc;
+        if (std::filesystem::is_regular_file(current, fileEc) && !fileEc)
+        {
+            resolvedOut = current;
+            return true;
+        }
+        return false;
+    }
+
+    void ensureCdLeafIndex(const std::filesystem::path &root)
+    {
+        if (g_cdLeafIndexBuilt && g_cdLeafIndexRoot == root)
+        {
+            return;
+        }
+
+        g_cdLeafIndex.clear();
+        g_cdLoosePathIndex.clear();
+        g_cdLeafIndexRoot = root;
+        g_cdLeafIndexBuilt = true;
+
+        std::error_code ec;
+        if (!std::filesystem::exists(root, ec) || ec)
+        {
+            return;
+        }
+
+        for (const auto &entry : std::filesystem::recursive_directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec))
+        {
+            if (ec)
+            {
+                break;
+            }
+            if (!entry.is_regular_file())
+            {
+                continue;
+            }
+
+            const std::string leaf = toLowerAscii(entry.path().filename().string());
+            g_cdLeafIndex.emplace(leaf, entry.path());
+
+            std::error_code relEc;
+            const std::filesystem::path relative = std::filesystem::relative(entry.path(), root, relEc);
+            if (!relEc)
+            {
+                const std::string looseKey = cdLoosePathKeyFromRelative(relative);
+                if (!looseKey.empty())
+                {
+                    g_cdLoosePathIndex.emplace(looseKey, entry.path());
+                }
+            }
+        }
+    }
+
+    bool readHostRange(const std::filesystem::path &path, uint64_t offsetBytes, uint8_t *dst, size_t byteCount)
+    {
+        if (!dst)
+        {
+            g_lastCdError = -1;
+            return false;
+        }
+        if (byteCount == 0)
+        {
+            g_lastCdError = 0;
+            return true;
+        }
+
+        std::memset(dst, 0, byteCount);
+        std::ifstream file(path, std::ios::binary);
+        if (!file.is_open())
+        {
+            g_lastCdError = -1;
+            return false;
+        }
+
+        file.seekg(static_cast<std::streamoff>(offsetBytes), std::ios::beg);
+        if (!file.good())
+        {
+            g_lastCdError = -1;
+            return false;
+        }
+
+        file.read(reinterpret_cast<char *>(dst), static_cast<std::streamsize>(byteCount));
+        g_lastCdError = 0;
+        return true;
     }
 
 
@@ -180,23 +404,83 @@ namespace
             return true;
         }
 
-        // Resolve against the virtual disc so the entry carries a real LBN from
-        // the ISO9660 layout (readCdSectors serves those sectors).
+        // 1. Virtual disc: when the cd root folder resolves the path, the entry
+        //    carries a real LBN from the ISO9660 layout (readCdSectors serves
+        //    those sectors).
         ps2x::iop::detail::CdDiscLookup lookup{};
-        if (!cdVirtualDisc().search(ps2Path, lookup))
+        if (cdVirtualDisc().search(ps2Path, lookup))
+        {
+            CdFileEntry entry;
+            entry.hostPath = cdHostPath(ps2Path);
+            entry.sizeBytes = lookup.size;
+            entry.baseLbn = lookup.lsn;
+            entry.sectors = lookup.directory
+                                ? std::max<uint32_t>(1u, lookup.size / kCdSectorSize)
+                                : sectorsForBytes(lookup.size);
+
+            g_cdFilesByKey.emplace(key, entry);
+            entryOut = entry;
+            g_lastCdError = 0;
+            return true;
+        }
+
+        // 2. Loose-file fallback: files the cd root tree does not resolve are
+        //    matched on the host (case-insensitive path, leaf, loose numeric
+        //    key) and assigned a pseudo LBN.
+        const std::filesystem::path root = getCdRootPath();
+        std::filesystem::path path = cdHostPath(ps2Path);
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec) || ec || !std::filesystem::is_regular_file(path, ec))
+        {
+            const std::filesystem::path relative(normalizeCdPathNoPrefix(ps2Path));
+            std::filesystem::path resolvedCasePath;
+            if (resolveCaseInsensitivePath(root, relative, resolvedCasePath))
+            {
+                path = resolvedCasePath;
+                ec.clear();
+            }
+            else
+            {
+                ensureCdLeafIndex(root);
+                const std::string leaf = toLowerAscii(relative.filename().string());
+                auto it = g_cdLeafIndex.find(leaf);
+                if (it != g_cdLeafIndex.end())
+                {
+                    path = it->second;
+                    ec.clear();
+                }
+                else
+                {
+                    const std::string looseKey = cdLoosePathKey(ps2Path);
+                    auto looseIt = g_cdLoosePathIndex.find(looseKey);
+                    if (looseIt != g_cdLoosePathIndex.end())
+                    {
+                        path = looseIt->second;
+                        ec.clear();
+                    }
+                    else
+                    {
+                        g_lastCdError = -1;
+                        return false;
+                    }
+                }
+            }
+        }
+
+        const uint64_t sizeBytes = std::filesystem::file_size(path, ec);
+        if (ec)
         {
             g_lastCdError = -1;
             return false;
         }
 
         CdFileEntry entry;
-        entry.hostPath = cdHostPath(ps2Path);
-        entry.sizeBytes = lookup.size;
-        entry.baseLbn = lookup.lsn;
-        entry.sectors = lookup.directory
-                            ? std::max<uint32_t>(1u, lookup.size / kCdSectorSize)
-                            : sectorsForBytes(lookup.size);
+        entry.hostPath = path;
+        entry.sizeBytes = static_cast<uint32_t>(std::min<uint64_t>(sizeBytes, 0xFFFFFFFFu));
+        entry.baseLbn = g_nextPseudoLbn;
+        entry.sectors = sectorsForBytes(sizeBytes);
 
+        g_nextPseudoLbn += entry.sectors + 1;
         g_cdFilesByKey.emplace(key, entry);
         entryOut = entry;
         g_lastCdError = 0;
@@ -216,45 +500,132 @@ namespace
             return true;
         }
 
+        // When a raw --cd-image ISO is configured, serve reads the upstream
+        // way: registered loose files first, then real disc sectors from the
+        // image. The cd root folder (VirtualDisc) only takes over LSN
+        // resolution when no image is configured.
+        const std::filesystem::path cdImage = getCdImagePath();
+        if (!cdImage.empty())
+        {
+            for (const auto &[key, entry] : g_cdFilesByKey)
+            {
+                const uint32_t endLbn = entry.baseLbn + entry.sectors;
+                if (lbn < entry.baseLbn || lbn >= endLbn)
+                {
+                    continue;
+                }
+
+                const uint64_t relativeLbn = static_cast<uint64_t>(lbn - entry.baseLbn);
+                const uint64_t offset = relativeLbn * kCdSectorSize;
+                return readHostRange(entry.hostPath, offset, dst, byteCount);
+            }
+
+            uint64_t totalSectors = 0;
+            if (tryGetCdImageTotalSectors(totalSectors))
+            {
+                const uint64_t start = static_cast<uint64_t>(lbn);
+                const uint64_t end = start + static_cast<uint64_t>(sectors);
+                if (start >= totalSectors || end > totalSectors)
+                {
+                    g_lastCdError = -1;
+                    return false;
+                }
+            }
+
+            const uint64_t offset = static_cast<uint64_t>(lbn) * kCdSectorSize;
+            return readHostRange(cdImage, offset, dst, byteCount);
+        }
+
+        // No raw image: the cd root folder resolves the path, so its
+        // ISO9660 layout serves the LSNs (directory and file sectors alike).
         ps2x::iop::detail::VirtualDisc &disc = cdVirtualDisc();
-        if (!disc.hasLsn(lbn))
+        if (disc.hasLsn(lbn))
         {
-            static uint32_t unresolvedLogCount = 0;
-            if (unresolvedLogCount < 32)
+            size_t written = 0;
+            bool ok = true;
+            for (uint32_t i = 0; i < sectors && written < byteCount; ++i)
             {
-                std::cerr << "sceCdRead unresolved LBN 0x" << std::hex << lbn
-                          << " sectors=" << std::dec << sectors
-                          << " (virtual disc volume is " << disc.volumeSectors() << " sectors)" << std::endl;
-                ++unresolvedLogCount;
+                const size_t chunk = std::min<size_t>(kCdSectorSize, byteCount - written);
+                if (chunk == 0)
+                {
+                    break;
+                }
+                if (!disc.readSector(lbn + i, dst + written))
+                {
+                    ok = false;
+                    break;
+                }
+                written += chunk;
             }
-            g_lastCdError = -1;
-            return false;
+            g_lastCdError = ok ? 0 : -1;
+            return ok;
         }
 
-        size_t written = 0;
-        bool ok = true;
-        for (uint32_t i = 0; i < sectors && written < byteCount; ++i)
+        // Loose-file fallback: entries registerCdFile assigned pseudo LBNs to.
+        for (const auto &[key, entry] : g_cdFilesByKey)
         {
-            const size_t chunk = std::min<size_t>(kCdSectorSize, byteCount - written);
-            if (chunk == 0)
+            const uint32_t endLbn = entry.baseLbn + entry.sectors;
+            if (lbn < entry.baseLbn || lbn >= endLbn)
             {
-                break;
+                continue;
             }
-            if (!disc.readSector(lbn + i, dst + written))
-            {
-                ok = false;
-                break;
-            }
-            written += chunk;
+
+            const uint64_t relativeLbn = static_cast<uint64_t>(lbn - entry.baseLbn);
+            const uint64_t offset = relativeLbn * kCdSectorSize;
+            return readHostRange(entry.hostPath, offset, dst, byteCount);
         }
 
-        g_lastCdError = ok ? 0 : -1;
-        return ok;
+        static uint32_t unresolvedLogCount = 0;
+        if (unresolvedLogCount < 32)
+        {
+            std::cerr << "sceCdRead unresolved LBN 0x" << std::hex << lbn
+                      << " sectors=" << std::dec << sectors
+                      << " (virtual disc volume is " << disc.volumeSectors()
+                      << " sectors; no mapped file and no configured CD image)" << std::endl;
+            ++unresolvedLogCount;
+        }
+        g_lastCdError = -1;
+        return false;
     }
 
     bool isResolvableCdLbn(uint32_t lbn)
     {
-        return cdVirtualDisc().hasLsn(lbn);
+        const std::filesystem::path cdImage = getCdImagePath();
+        if (!cdImage.empty())
+        {
+            for (const auto &[key, entry] : g_cdFilesByKey)
+            {
+                const uint32_t endLbn = entry.baseLbn + entry.sectors;
+                if (lbn >= entry.baseLbn && lbn < endLbn)
+                {
+                    return true;
+                }
+            }
+
+            uint64_t totalSectors = 0;
+            if (tryGetCdImageTotalSectors(totalSectors))
+            {
+                return static_cast<uint64_t>(lbn) < totalSectors;
+            }
+
+            return false;
+        }
+
+        if (cdVirtualDisc().hasLsn(lbn))
+        {
+            return true;
+        }
+
+        for (const auto &[key, entry] : g_cdFilesByKey)
+        {
+            const uint32_t endLbn = entry.baseLbn + entry.sectors;
+            if (lbn >= entry.baseLbn && lbn < endLbn)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     bool findRegisteredCdFileForLbn(uint32_t lbn, CdFileEntry &entryOut)
@@ -1745,6 +2116,7 @@ namespace
             return;
         for (size_t i = 0; i < pairCount; ++i)
         {
+            const uint32_t reg = static_cast<uint32_t>(pairs[i].reg & 0xFFu);
             runtime->gs().writeRegister(static_cast<uint8_t>(pairs[i].reg & 0xFFu), pairs[i].value);
         }
     }
