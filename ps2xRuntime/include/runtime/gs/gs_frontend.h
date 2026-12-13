@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -103,6 +104,9 @@ public:
     ~GS() = default;
 
     void init(uint8_t *vram, uint32_t vramSize, struct GSRegisters *privRegs = nullptr);
+    // Raises INTC cause 0 (GS) when a GS event the IMR does not mask occurs; installed
+    // by the runtime to forward to the EE scheduler's dispatchIrq().
+    void setIntcCauseCallback(std::function<void(uint32_t)> callback);
     void reset();
     void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
 
@@ -180,6 +184,7 @@ private:
     uint8_t *m_localMemoryStorage = nullptr;
     uint32_t m_localMemorySize = 0u;
     struct GSRegisters *m_privRegs = nullptr;
+    std::function<void(uint32_t)> m_intcCause;
     mutable std::recursive_mutex m_stateMutex;
     mutable std::mutex m_backendLifetimeMutex;
     mutable std::mutex m_presentationMutex;

@@ -80,6 +80,7 @@ namespace ps2_stubs
         {
             std::string currentDir = "/";
             bool formatted = true;
+            bool reportedChanged = false;
         };
 
         std::mutex g_mcStateMutex;
@@ -873,11 +874,33 @@ namespace ps2_stubs
             std::lock_guard<std::mutex> lock(g_mcStateMutex);
             if (isValidMcPortSlot(port, slot))
             {
-                McPortState &state = g_mcPorts[static_cast<size_t>(port)];
-                cardType = kMcTypePs2;
-                freeBlocks = state.formatted ? kMcFreeClusters : 0;
-                format = state.formatted ? kMcFormatted : kMcUnformatted;
-                result = state.formatted ? kMcResultSucceed : kMcResultNoFormat;
+                // Presence model: port 0 / port 1 are memory card slots 1 / 2.
+                // Slot 1 (mc0) is present when its directory exists; an empty
+                // one is a valid formatted card with no saves. Slot 2 (mc1) is
+                // present only when its directory actually holds files, so it
+                // reads as empty by default — a deliberate default for all
+                // games. Reporting both slots present sends the game's
+                // runConfigure down the two-card path where it stalls.
+                const std::filesystem::path root = getMcRootPath(port);
+                std::error_code ec;
+                const bool dirExists = std::filesystem::exists(root, ec) && !ec;
+                const bool hasContent = dirExists && !std::filesystem::is_empty(root, ec);
+                const bool present = dirExists && (port == 0 || hasContent);
+                if (present)
+                {
+                    McPortState &state = g_mcPorts[static_cast<size_t>(port)];
+                    state.formatted = true;
+                    cardType = kMcTypePs2;
+                    freeBlocks = kMcFreeClusters;
+                    format = kMcFormatted;
+                    // Real hardware reports "card changed" (-1) once per port
+                    // after boot, then success (0) on later GetInfo; the latch
+                    // mirrors that. The game's result handler (0x25c488) sets
+                    // the slot's Formatted flag only on -1 and keeps Present
+                    // set on 0, so the first call per port must be the -1 one.
+                    result = state.reportedChanged ? kMcResultSucceed : kMcResultChangedCard;
+                    state.reportedChanged = true;
+                }
             }
 
             setMcCommandResultLocked(kMcCmdGetInfo, result);

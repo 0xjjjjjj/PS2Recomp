@@ -1066,6 +1066,11 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
     writeRegisterUnlocked(regAddr, value);
 }
 
+void GS::setIntcCauseCallback(std::function<void(uint32_t)> callback)
+{
+    m_intcCause = std::move(callback);
+}
+
 void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
 {
     const bool interestingReg =
@@ -1483,7 +1488,15 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
             m_backend->Sync(GSSyncReason::Finish);
         }
         if (m_privRegs)
+        {
             m_privRegs->csr.fetch_or(0x2);
+            // GS IMR bits are masks (1 = masked). FINISHMSK is bit 9; when clear, the
+            // FINISH event raises an INTC GS interrupt (cause 0), as on real hardware.
+            if ((m_privRegs->imr & (1ull << 9)) == 0u && m_intcCause)
+            {
+                m_intcCause(0u);
+            }
+        }
         break;
     }
     case GS_REG_LABEL:

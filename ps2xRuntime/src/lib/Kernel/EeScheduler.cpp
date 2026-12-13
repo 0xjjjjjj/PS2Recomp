@@ -1934,6 +1934,19 @@ void EeScheduler::processEvent(const EeEvent &event)
             SET_GPR_U32(&invocation.context, 31, 0u);
             queueInvocation(std::move(invocation));
         }
+        // INTC causes: 0 = GS, 1 = SBUS, 2 = VBLANK_START, 3 = VBLANK_END
+        // (PS2SDK INTC_GS=0 / INTC_VBLANK_S=2; the game's own registration agrees:
+        // gsIntHandler on cause 0, vblankHandler on cause 2). Cause 0 is raised from
+        // the GS event itself, gated by the GS IMR (0x12001010), whose bits are MASKS
+        // (1 = masked): a FINISH register write dispatches it from the GS frontend
+        // when IMR bit 9 is clear, and the VSYNC edge does so here when IMR bit 11
+        // is clear. Measured for Champions the IMR is 0x7d00, so FINISH (bit 9
+        // clear) is the only enabled GS event -- one cause-0 interrupt per frame,
+        // matching the game's per-frame FINISH write; the VSYNC edge is masked.
+        if ((m_runtime.memory().gs().imr & (1ull << 11)) == 0u)
+        {
+            dispatchIrq(false, 0u);
+        }
         dispatchIrq(false, 2u);
         break;
     case EeEventType::ExternalWake:
