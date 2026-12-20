@@ -16,6 +16,11 @@
 #include "ps2_audio_stream.h"
 #include "ps2x/iop/iop_subsystem.h"
 
+// [tmp] item 4 (2026-12-18): the live VU1 interpreter, so the VU1DW hook in
+// ps2_vif1_interpreter.cpp can dump VI/VF at kick time. Same library; remove
+// with the [tmp] item 4 logs.
+VU1Interpreter *g_tmpVu1 = nullptr;
+
 #include <iostream>
 #include <stdexcept>
 #include <fstream>
@@ -798,9 +803,7 @@ bool PS2Runtime::syncCoreSubsystems()
     resetIop();
     m_vu0.reset();
     m_vu1.reset();
-
-    m_boundRdram = rdram;
-    m_boundGSVram = gsVram;
+    g_tmpVu1 = &m_vu1; // [tmp] item 4\n\n    m_boundRdram = rdram;\n    m_boundGSVram = gsVram;
     return true;
 }
 
@@ -1471,6 +1474,385 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
     }
 }
 
+// [tmp] queue item 2 (2026-12-15): dispatcher-side call counters for the
+// .text draw path on character creation. Pure counters keyed by target
+// address, hooked in PS2Runtime::dispatchGuestBranch; nothing in the guest
+// function table is replaced, so (unlike the table wrappers) this cannot
+// stall the run. The Rcc2*() accessors are consumed by halogen's
+// main_headless_render.cpp render loop.
+__attribute__((weak)) int g_vifLogFrame = 0;
+
+#include <mutex>
+#include <vector>
+
+namespace rcc2
+{
+constexpr uint32_t kFrameLo = 4500;
+constexpr uint32_t kFrameSpan = 1700; // per-frame rows for [4500, 6200)
+constexpr uint32_t kCallerWinLo = 5000;
+constexpr uint32_t kCallerWinHi = 6000; // caller window (charcreate)
+constexpr uint32_t kN = 16;
+
+struct Target
+{
+    const char *name;
+    uint32_t pc;
+};
+
+// Order matches the Rcc2Name() indices printed in the render-loop rows.
+const Target kTargets[kN] = {
+    {"FrameStart", 0x191200u},      // engineFrameStart__FUib
+    {"FrameEnd", 0x190a48u},        // engineFrameEnd__Fb
+    {"DrvDrawStart", 0x15faf0u},    // drawStart__Fv
+    {"DrvDrawWait", 0x15faa0u},     // drawWaitFinished__Fv
+    {"DrvDrawListClr", 0x15fa40u},  // drawListClear__Fv
+    {"GsIntHandler", 0x15fac8u},    // gsIntHandler
+    {"DrvDrawAdd", 0x15eb80u},      // drawAddToList
+    {"DrvReloadDMA", 0x15ed18u},    // reloadDMA__Fi
+    {"DrvMap", 0x15c628u},          // map::draw
+    {"DrvCreature", 0x109808u},     // Creature::draw
+    {"DrvAttachments", 0x1960f0u},  // Player::drawAttachments
+    {"DrvBust", 0x1c6da8u},         // drawBust
+    {"DrvCharCb", 0x1caa40u},       // drawCharacterCallBack
+    {"DrvWorldPart", 0x17c930u},    // drawWorldParticleEmitter
+    {"DrvWorldLight", 0x17cb18u},   // drawWorldDynamicLight
+    {"DrvPartTask", 0x180018u},     // drawParticlesTask
+};
+
+// Frame-major rows: index = (frame - kFrameLo) * kN + target.
+uint32_t g_rows[kFrameSpan * kN] = {};
+
+struct Counter
+{
+    uint32_t total = 0;
+    std::unordered_map<uint32_t, uint32_t> callersAll;
+    std::unordered_map<uint32_t, uint32_t> callersWin;
+};
+Counter g_counters[kN];
+std::mutex g_mutex;
+
+// Called on every DirectCall/IndirectCall whose target is in the table.
+inline void note(uint32_t targetPc, uint32_t sourcePc)
+{
+    if (targetPc >= 0x1000000u) // all targets are .text
+        return;
+    for (uint32_t i = 0; i < kN; ++i)
+    {
+        if (targetPc != kTargets[i].pc)
+            continue;
+        g_counters[i].total++;
+        const uint32_t f = static_cast<uint32_t>(g_vifLogFrame);
+        if (f >= kFrameLo && f < kFrameLo + kFrameSpan)
+            g_rows[(f - kFrameLo) * kN + i]++;
+        g_counters[i].callersAll[sourcePc]++;
+        if (f >= kCallerWinLo && f < kCallerWinHi)
+            g_counters[i].callersWin[sourcePc]++;
+        return;
+    }
+}
+
+} // namespace rcc2
+
+uint32_t Rcc2CountN()
+{
+    return rcc2::kN;
+}
+
+const char *Rcc2Name(uint32_t i)
+{
+    return i < rcc2::kN ? rcc2::kTargets[i].name : "?";
+}
+
+const uint32_t *Rcc2Frames()
+{
+    return rcc2::g_rows;
+}
+
+uint32_t Rcc2FrameLo()
+{
+    return rcc2::kFrameLo;
+}
+
+uint32_t Rcc2FrameSpan()
+{
+    return rcc2::kFrameSpan;
+}
+
+void Rcc2Dump(const char *tag)
+{
+    std::lock_guard<std::mutex> lock(rcc2::g_mutex);
+    auto top = [](const std::unordered_map<uint32_t, uint32_t> &m) {
+        std::vector<std::pair<uint32_t, uint32_t>> v(m.begin(), m.end());
+        std::sort(v.begin(), v.end(),
+                          [](const auto &a, const auto &b) { return a.second > b.second; });
+        std::string s;
+        char buf[48];
+        for (std::size_t i = 0; i < v.size() && i < 16; ++i)
+        {
+            std::snprintf(buf, sizeof buf, "0x%x:%u", v[i].first, v[i].second);
+            if (!s.empty())
+                s += ',';
+            s += buf;
+        }
+        return s;
+    };
+    std::cerr << "[tmp] RCC2 " << tag << " frameLo=" << rcc2::kFrameLo
+              << " span=" << rcc2::kFrameSpan
+              << " callerWin=[" << rcc2::kCallerWinLo << "," << rcc2::kCallerWinHi << ")"
+              << std::endl;
+    for (uint32_t i = 0; i < rcc2::kN; ++i)
+    {
+        std::cerr << "[tmp] RCC2 " << tag << " " << rcc2::kTargets[i].name << " addr=0x"
+                  << std::hex << rcc2::kTargets[i].pc << std::dec
+                  << " total=" << rcc2::g_counters[i].total
+                  << " topAll=[" << top(rcc2::g_counters[i].callersAll) << "]"
+                  << " topWin=[" << top(rcc2::g_counters[i].callersWin) << "]"
+                  << std::endl;
+    }
+}
+
+// [tmp] queue item 3 (2026-12-15): argument logging for the three top
+// draw-path entries, to confirm struct layouts against memory. Fires at
+// most kSamples samples per target inside the frame window; pure logging,
+// no guest state is touched. rdram index == guest address for the low
+// RAM window (< 0x20000000) per ps2_memory.h.
+namespace arglog
+{
+constexpr uint32_t kWinLo = 5000;
+constexpr uint32_t kWinHi = 5800;
+constexpr uint32_t kSamples = 4;
+constexpr uint32_t kWordsA0 = 16; // 64B: covers _texture +0x3c, _modelHeader +0x28
+constexpr uint32_t kWordsOther = 8; // 32B
+
+struct Spec
+{
+    const char *name;
+    uint32_t pc;
+    int nArgs;
+    uint32_t words[9] = {8, 0, 0, 0, 0, 0, 0, 0, 0}; // per GP arg, 0 = skip
+    bool dumpA0Alias = false; // a0 in the 0x03xxxxxx window: dump via alias
+    uint32_t samples = 0;
+    uint32_t wins = 0; // calls seen inside the frame window
+    std::unordered_map<uint32_t, uint32_t> a0hist;
+};
+
+// word counts chosen to cover the offsets under test:
+//  _texture: id +4, stamp +0x1c, per-list slots +0x20.., payload +0x3c (16 words)
+//  PolysetHeader: tag/ptr +0, size +4, floats +8.., off/flags +0x20..+0x34 (14 words)
+Spec g_specs[] = {
+    {"drawAddToList", 0x15eb80u, 5, {48, 0, 16, 8, 0, 0, 0, 0, 0}, true}, // [tmp] i3e: 48 words = full VIF_DIRECT (imm<=0xe) payload
+    {"drawWorldPolyset", 0x179b40u, 3, {16, 14, 0, 0, 0, 0, 0, 0, 0}, false},
+    {"modelDraw", 0x16ae78u, 9, {16, 16, 0, 8, 8, 0, 0, 8, 0}, false},
+};
+bool g_globalsDumped = false;
+
+inline uint32_t w32(const uint8_t *rdram, uint32_t addr)
+{
+    uint32_t v;
+    std::memcpy(&v, rdram + addr, 4);
+    return v;
+}
+
+inline bool isPtr(uint32_t p)
+{
+    return p >= 0x10000u && p < 0x02000000u && (p & 3u) == 0u;
+}
+
+void dumpGlobals(const uint8_t *rdram)
+{
+    static const uint32_t kGlobals[] = {
+        0x4844c8u, // Packet ptr
+        0x4868e4u, // draw-list full counter
+        0x483e34u, // draw-list group
+        0x4840b0u, // _texture id threshold
+        0x4844a8u, // _texture stamp
+        0x486978u, // texCache counter
+        0x48697cu, // texCache size
+    };
+    std::cerr << "[tmp] ARG globals";
+    for (uint32_t g : kGlobals)
+    {
+        char buf[16];
+        std::snprintf(buf, sizeof buf, " 0x%x=0x%x", g, w32(rdram, g));
+        std::cerr << buf;
+    }
+    std::cerr << std::endl;
+    for (uint32_t base : {0x604200u, 0x614200u})
+    {
+        std::cerr << "[tmp] ARG slot " << std::hex << base << ":";
+        for (int w = 0; w < 4; ++w)
+            std::cerr << " " << std::hex << w32(rdram, base + w * 4);
+        std::cerr << std::dec << std::endl;
+    }
+    std::cerr << "[tmp] ARG texCache 0x6f0980:";
+    for (int w = 0; w < 16; ++w)
+        std::cerr << " 0x" << std::hex << w32(rdram, 0x6f0980u + w * 4);
+    std::cerr << std::dec << std::endl;
+}
+
+inline void logPtr(const uint8_t *rdram, uint32_t f, const char *name, int reg,
+                   uint32_t p, uint32_t words)
+{
+    std::cerr << "[tmp] ARGM f=" << f << " " << name << " $" << reg << " @"
+              << std::hex << p << ":" << std::dec;
+    for (uint32_t w = 0; w < words; ++w)
+    {
+        char buf[16];
+        std::snprintf(buf, sizeof buf, " 0x%x", w32(rdram, p + w * 4));
+        std::cerr << buf;
+    }
+    std::cerr << std::endl;
+}
+
+// [tmp] i3e (2026-12-16): one-shot region dumps to settle PolysetHeader +0
+// (tag vs pointer): what the +0 word of the three world PolysetHeaders
+// points at, the float-record array at 0xffef70, and a clean (untruncated)
+// read of the packet-ring-base global 0x4844c8 (dumpGlobals truncates its
+// values to a 16-char buffer).
+void dumpRegions(const uint8_t *rdram, uint32_t f)
+{
+    static bool done = false;
+    if (done)
+        return;
+    done = true;
+    const uint32_t ring = w32(rdram, 0x4844c8u);
+    std::cerr << "[tmp] ARGR f=" << f << " ringBase 0x4844c8=0x" << std::hex
+              << ring << std::dec << std::endl;
+    if ((ring & 0xF0000000u) == 0x30000000u)
+        logPtr(rdram, f, "ringBaseAlias", 0, ring & 0x01FFFFFFu, 48);
+    for (const uint32_t hdr : {0x1054b00u, 0x1054e84u, 0x1054f38u})
+    {
+        const uint32_t t = w32(rdram, hdr);
+        char nm[24];
+        std::snprintf(nm, sizeof nm, "polysetA0(0x%x)", hdr);
+        if (isPtr(t))
+            logPtr(rdram, f, nm, 0, t, 40);
+        else
+            std::cerr << "[tmp] ARGR f=" << f << " " << nm << " not-a-ptr 0x"
+                      << std::hex << t << std::dec << std::endl;
+    }
+    logPtr(rdram, f, "floatRecs", 0, 0xffef70u, 40);
+}
+
+// [tmp] i4 (2026-12-17): one-shot full dump of the world PolysetHeader A
+// per-mesh stream at 0xffd500 (0x2000 bytes; header +0x2c says 0x1d10).
+void dumpItem4Stream(const uint8_t *rdram, uint32_t f)
+{
+    static bool done = false;
+    if (done)
+        return;
+    done = true;
+    const uint32_t base = 0xffd500u;
+    for (uint32_t off = 0u; off < 0x2000u; off += 64u)
+    {
+        char head[48];
+        std::snprintf(head, sizeof head, "[tmp] I4M f=%u @%x:", f, base + off);
+        std::cerr << head;
+        for (uint32_t w = 0u; w < 16u; ++w)
+        {
+            char buf[16];
+            std::snprintf(buf, sizeof buf, " 0x%x", w32(rdram, base + off + w * 4u));
+            std::cerr << buf;
+        }
+        std::cerr << std::endl;
+    }
+}
+
+inline void logCall(const uint8_t *rdram, const R5900Context *ctx, uint32_t targetPc,
+                    uint32_t src)
+{
+    for (Spec &s : g_specs)
+    {
+        if (s.pc != targetPc)
+            continue;
+        const uint32_t f = static_cast<uint32_t>(g_vifLogFrame);
+        if (f < kWinLo || f >= kWinHi)
+            return;
+        if (s.pc == 0x179b40u)
+        {
+            dumpRegions(rdram, f); // [tmp] i3e: one-shot
+            dumpItem4Stream(rdram, f); // [tmp] i4: one-shot
+        }
+        const uint32_t a0 = getRegU32(ctx, 4);
+        if (s.a0hist.size() < 4096)
+            s.a0hist[a0]++;
+        s.wins++;
+        // Spread samples across the window: first call, then every 400th.
+        if (s.wins != 1 && s.wins % 400 != 0)
+            return;
+        if (s.samples >= kSamples)
+            return;
+        if (!g_globalsDumped)
+        {
+            g_globalsDumped = true;
+            dumpGlobals(rdram);
+        }
+        s.samples++;
+        std::cerr << "[tmp] ARG " << s.name << " f=" << f << " src=0x" << std::hex << src
+                  << std::dec;
+        for (int r = 4; r < 4 + s.nArgs; ++r)
+        {
+            char buf[16];
+            std::snprintf(buf, sizeof buf, " $%d=0x%x", r, getRegU32(ctx, r));
+            std::cerr << buf;
+        }
+        char gbuf[48];
+        std::snprintf(gbuf, sizeof gbuf, " $28=0x%x $29=0x%x txtStamp=0x%x texIdMax=0x%x",
+                      getRegU32(ctx, 28), getRegU32(ctx, 29), w32(rdram, 0x4844a8u),
+                      w32(rdram, 0x4840b0u));
+        std::cerr << gbuf << std::endl;
+        for (int r = 4; r < 4 + s.nArgs; ++r)
+        {
+            const uint32_t v = getRegU32(ctx, r);
+            const uint32_t nw = (r - 4 < 9) ? s.words[r - 4] : 0;
+            if (nw == 0)
+                continue;
+            uint32_t addr = v;
+            const char *suffix = "";
+            if ((v & 0xF0000000u) == 0x30000000u) // [tmp] UCAB mirror of RAM (a0 seen as 0x303c3fa0)
+            {
+                if (r == 4 && !s.dumpA0Alias)
+                    continue;
+                addr = v & 0x01FFFFFFu; // 32 MB RAM
+                suffix = " (alias)";
+            }
+            else if (!isPtr(v))
+            {
+                continue;
+            }
+            char nm[40];
+            std::snprintf(nm, sizeof nm, "%s%s", s.name, suffix);
+            logPtr(rdram, f, nm, r, addr, nw);
+        }
+        return;
+    }
+}
+
+void dumpA0Hist(const char *tag)
+{
+    for (const Spec &s : g_specs)
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> v(s.a0hist.begin(), s.a0hist.end());
+        std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+        std::cerr << "[tmp] ARGH " << tag << " " << s.name;
+        for (std::size_t i = 0; i < v.size() && i < 12; ++i)
+        {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, " 0x%x:%u", v[i].first, v[i].second);
+            std::cerr << buf;
+        }
+        std::cerr << std::endl;
+    }
+}
+
+} // namespace arglog
+
+void Rcc2ArgDump(const char *tag)
+{
+    arglog::dumpA0Hist(tag);
+}
+
+
 bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                      R5900Context *ctx,
                                      uint32_t targetPc,
@@ -1523,6 +1905,8 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
         return false;
     }
 
+    rcc2::note(targetPc, sourcePc); // [tmp]
+    arglog::logCall(rdram, ctx, targetPc, sourcePc); // [tmp]
     RecompiledFunction targetFn = lookupFunction(targetPc);
     const uint32_t entryPc = ctx->pc;
     targetFn(rdram, ctx, this);

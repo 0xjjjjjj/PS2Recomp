@@ -1,7 +1,25 @@
 // Based on Blackline Interactive implementation
 #include "runtime/ps2_memory.h"
 #include <algorithm>
+#include "runtime/ps2_vu1.h"
+#include "ps2_log.h"
 #include <cstring>
+#include <cstdio>
+#include <iomanip>
+
+// [tmp] Task 1 (3D pipeline): current halogen display frame; defined in
+// halogen's src/main_headless_render.cpp, weak so other binaries still link.
+__attribute__((weak)) int g_vifLogFrame = 0;
+// [tmp] item 2: enable switch for the [tmp] per-event logs below (0 = off).
+// Halogen may provide a strong definition to re-enable. Remove with [tmp] logs.
+__attribute__((weak)) int g_vifTmpLog = 0;
+extern VU1Interpreter *g_tmpVu1; // [tmp] item 4: defined in ps2_runtime.cpp
+#define TMP_LOG(x)                                                                                                     \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (g_vifTmpLog)                                                                                               \
+            RUNTIME_ERROR(x);                                                                                          \
+    } while (0)
 
 enum VIFCmd : uint8_t
 {
@@ -109,6 +127,15 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
         return;
 
     uint32_t pos = 0;
+    { // [tmp] item 4 (2026-12-17): per-chunk VIF0 source trace (charcreate window)
+        const uint32_t v0f = static_cast<uint32_t>(g_vifLogFrame);
+        const uint32_t v0src = (data >= m_rdram && data < m_rdram + PS2_RAM_SIZE)
+                                   ? static_cast<uint32_t>(data - m_rdram)
+                                   : 0xdead0000u;
+        if (v0f >= 5000u && v0f < 5800u)
+            std::cerr << "[tmp] V0DMA f=" << v0f << " src=0x" << std::hex << v0src
+                      << " size=" << std::dec << sizeBytes << '\n';
+    }
     while (pos + 4 <= sizeBytes)
     {
         uint32_t cmd = 0u;
@@ -238,6 +265,23 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
             }
             uint32_t totalBytes = sourceVectorCount * bytesPerVector;
             totalBytes = (totalBytes + 3u) & ~3u;
+            { // [tmp] item 4: VIF0 UNPACK trace (charcreate window)
+                const uint32_t v0f = static_cast<uint32_t>(g_vifLogFrame);
+                if (v0f >= 5000u && v0f < 5800u)
+                {
+                    char wbuf[96];
+                    int woff = std::snprintf(wbuf, sizeof wbuf,
+                                             "[tmp] V0UNP f=%u cmd=0x%x num=%u vn=%u vl=%u bytes=%u imm=0x%x:",
+                                             v0f, cmd, num, vn, vl, totalBytes, imm);
+                    for (uint32_t k = 0; k < 4u && pos + k * 4u <= sizeBytes; ++k)
+                    {
+                        uint32_t wv = 0u;
+                        std::memcpy(&wv, data + pos + k * 4u, 4);
+                        woff += std::snprintf(wbuf + woff, sizeof wbuf - (size_t)woff, " 0x%x", wv);
+                    }
+                    std::cerr << wbuf << '\n';
+                }
+            }
 
             if (m_vu0Data && pos + totalBytes <= sizeBytes && vl == 0u)
             {
@@ -305,6 +349,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
         return;
 
     uint32_t pos = 0;
+
+    // [tmp] item 4 (2026-12-17): per-chunk VIF1 source trace; feeds the
+    // UNPACK payload log below. charcreate window only, logging only.
+    const uint32_t v1f = static_cast<uint32_t>(g_vifLogFrame);
+    const bool v1win = v1f >= 5000u && v1f < 5800u;
+    const uint32_t v1src = (data >= m_rdram && data < m_rdram + PS2_RAM_SIZE)
+                               ? static_cast<uint32_t>(data - m_rdram)
+                               : 0xdead0000u;
+    if (v1win)
+        std::cerr << "[tmp] V1DMA f=" << v1f << " src=0x" << std::hex << v1src
+                  << " size=" << std::dec << sizeBytes << '\n';
 
     while (pos + 4 <= sizeBytes)
     {
@@ -420,8 +475,183 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                 vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
             vif1_regs.stat ^= (1u << 7); // toggle DBF
 
+            { // [tmp] Task 1: log every VU1 program start (remove with [tmp] logs)
+                uint8_t cpbuf[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+                if (m_vu1Code && startPC + 8u <= PS2_VU1_CODE_SIZE)
+                    std::memcpy(cpbuf, m_vu1Code + startPC, 8u);
+                uint32_t cp0 = 0, cp1 = 0;
+                std::memcpy(&cp0, cpbuf, 4u);
+                std::memcpy(&cp1, cpbuf + 4, 4u);
+                TMP_LOG("[tmp] VIF1 MSCAL" << (opcode == VIF_MSCALF ? "F" : "")
+                                << " f=" << g_vifLogFrame << " cmd=0x" << std::hex << cmd
+                                << " imm=0x" << std::setw(4) << std::setfill('0') << imm
+                                << " startPC=0x" << startPC
+                                << " top=0x" << runTop << " itop=0x" << runItop
+                                << " dbf=" << std::dec << static_cast<int>(dbf)
+                                << " codeAtStart=0x" << std::hex << cp0 << ' ' << cp1 << '\n');
+            }
+            { // [tmp] item 4: one-shot VU1 snapshot at each first-seen kick
+                // startPC (charcreate window): full VU1 data + code memory
+                // and the VIF1 registers, so the matrix and the unpacked
+                // vertices can be located in VU1 memory at kick time.
+                static uint32_t v1dSeen[3] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+                static int v1dSeenN = 0;
+                bool v1dKnown = false;
+                for (int i = 0; i < v1dSeenN; ++i)
+                    v1dKnown = v1dKnown || v1dSeen[i] == startPC;
+                const uint32_t v1df = static_cast<uint32_t>(g_vifLogFrame);
+                if (v1df >= 5000u && v1df < 5800u && !v1dKnown && v1dSeenN < 3)
+                {
+                    v1dSeen[v1dSeenN++] = startPC;
+                    const VIFRegisters &vr = vif1_regs;
+                    std::cerr << "[tmp] VU1D f=" << v1df << " kick startPC=0x" << std::hex << startPC
+                              << " top=0x" << runTop << " itop=0x" << runItop
+                              << " stat=0x" << vr.stat << " cycle=0x" << vr.cycle
+                              << " base=0x" << (vr.base & 0x3FFu) << " ofst=0x" << (vr.ofst & 0x3FFu)
+                              << " tops=0x" << (vr.tops & 0x3FFu) << " code=0x" << vr.code
+                              << std::dec << '\n';
+                    std::cerr << "[tmp] VU1D row=";
+                    for (int i = 0; i < 4; ++i)
+                        std::cerr << ' ' << std::hex << vr.row[i];
+                    std::cerr << std::dec << '\n';
+                    std::cerr << "[tmp] VU1D col=";
+                    for (int i = 0; i < 4; ++i)
+                        std::cerr << ' ' << std::hex << vr.col[i];
+                    std::cerr << std::dec << '\n';
+                    if (m_vu1Data)
+                    {
+                        const uint32_t *d32 = reinterpret_cast<const uint32_t *>(m_vu1Data);
+                        for (uint32_t i3 = 0; i3 + 16u <= PS2_VU1_DATA_SIZE / 4u; i3 += 16u)
+                        {
+                            char lbuf[256] = {0}; // [tmp] 160 overflowed: 19 + 16*9 bytes
+                            int lo = std::snprintf(lbuf, sizeof lbuf, "[tmp] VU1D d %04x:", i3 * 4u);
+                            for (int k = 0; k < 16; ++k)
+                                lo += std::snprintf(lbuf + lo, sizeof lbuf - (size_t)lo, " %08x", d32[i3 + (uint32_t)k]);
+                            std::cerr << lbuf << '\n';
+                        }
+                    }
+                    if (m_vu1Code)
+                    {
+                        const uint32_t *c32 = reinterpret_cast<const uint32_t *>(m_vu1Code);
+                        for (uint32_t i3 = 0; i3 + 16u <= PS2_VU1_CODE_SIZE / 4u; i3 += 16u)
+                        {
+                            char lbuf[256] = {0}; // [tmp] 160 overflowed: 19 + 16*9 bytes
+                            int lo = std::snprintf(lbuf, sizeof lbuf, "[tmp] VU1D c %04x:", i3 * 4u);
+                            for (int k = 0; k < 16; ++k)
+                                lo += std::snprintf(lbuf + lo, sizeof lbuf - (size_t)lo, " %08x", c32[i3 + (uint32_t)k]);
+                            std::cerr << lbuf << '\n';
+                        }
+                    }
+                }
+            }
+            // [tmp] i4b/i4e one-shot VU1 snapshot at the world-mesh kick
+            // (MSCAL startPC 0x230, from the per-mesh stream at 0xffd500):
+            // program code + full VU1 data memory at kick time, so the
+            // matrix source, its value and the vertex scaling can be read.
+            static bool v1dwDone = false;
+            static bool v1dwPost = false; // [tmp] 2026-12-18: post-run VF/VI dump
+            const uint32_t f = static_cast<uint32_t>(g_vifLogFrame);
+            {
+              if (!v1dwDone && startPC == 0x230u && f >= 5000u && f < 5800u)
+              {
+                  v1dwDone = true;
+                  v1dwPost = true; // [tmp]
+                  const VIFRegisters &vr = vif1_regs;
+                  std::cerr << "[tmp] VU1DW f=" << f << " kick startPC=0x" << std::hex << startPC
+                            << " top=0x" << runTop << " itop=0x" << runItop
+                            << " stat=0x" << vr.stat << " cycle=0x" << vr.cycle
+                            << " base=0x" << (vr.base & 0x3FFu) << " ofst=0x" << (vr.ofst & 0x3FFu)
+                            << " tops=0x" << (vr.tops & 0x3FFu) << std::dec << '\n';
+                  if (m_vu1Code)
+                  {
+                      const uint32_t *c32 = reinterpret_cast<const uint32_t *>(m_vu1Code);
+                      for (uint32_t i3 = 0; i3 + 16u <= PS2_VU1_CODE_SIZE / 4u; i3 += 16u)
+                      {
+                          char lbuf[256] = {0}; // [tmp] 160 overflowed: 19 + 16*9 bytes
+                          int lo = std::snprintf(lbuf, sizeof lbuf, "[tmp] VU1DW c %04x:", i3 * 4u);
+                          for (int k = 0; k < 16; ++k)
+                              lo += std::snprintf(lbuf + lo, sizeof lbuf - (size_t)lo, " %08x",
+                                                  c32[i3 + (uint32_t)k]);
+                          std::cerr << lbuf << '\n';
+                      }
+                  }
+                  if (m_vu1Data)
+                  {
+                      const uint32_t *d32 = reinterpret_cast<const uint32_t *>(m_vu1Data);
+                      for (uint32_t i3 = 0; i3 + 16u <= PS2_VU1_DATA_SIZE / 4u; i3 += 16u)
+                      {
+                          char lbuf[256] = {0}; // [tmp] 160 overflowed: 19 + 16*9 bytes
+                          int lo = std::snprintf(lbuf, sizeof lbuf, "[tmp] VU1DW d %04x:", i3 * 4u);
+                          for (int k = 0; k < 16; ++k)
+                              lo += std::snprintf(lbuf + lo, sizeof lbuf - (size_t)lo, " %08x",
+                                                  d32[i3 + (uint32_t)k]);
+                          std::cerr << lbuf << '\n';
+                      }
+                  }
+                  // [tmp] item 4 (2026-12-18): VU1 VI/VF registers at kick
+                  // time (= the 0x230 program's entry state; the callback
+                  // below runs the program synchronously). vi1 locates the
+                  // constant block the LQI chain reads.
+                  if (g_tmpVu1)
+                  {
+                      VU1State &vs = g_tmpVu1->state();
+                      for (int v = 0; v < 16; v += 4)
+                      {
+                          char lbuf[128] = {0};
+                          int lo = std::snprintf(lbuf, sizeof lbuf, "[tmp] VU1DW vi");
+                          lo += std::snprintf(lbuf + lo, sizeof lbuf - (size_t)lo,
+                                              "%02d = 0x%04x  vi%02d = 0x%04x  vi%02d = 0x%04x  vi%02d = 0x%04x",
+                                              v, static_cast<uint32_t>(vs.vi[v]) & 0xFFFFu,
+                                              v + 1, static_cast<uint32_t>(vs.vi[v + 1]) & 0xFFFFu,
+                                              v + 2, static_cast<uint32_t>(vs.vi[v + 2]) & 0xFFFFu,
+                                              v + 3, static_cast<uint32_t>(vs.vi[v + 3]) & 0xFFFFu);
+                          std::cerr << lbuf << '\n';
+                      }
+                      for (int v = 0; v < 32; ++v)
+                      {
+                          uint32_t fw[4] = {0, 0, 0, 0};
+                          for (int c = 0; c < 4; ++c)
+                              std::memcpy(&fw[c], &vs.vf[v][c], 4);
+                          char lbuf[96] = {0};
+                          std::snprintf(lbuf, sizeof lbuf, "[tmp] VU1DW vf%02d = 0x%08x 0x%08x 0x%08x 0x%08x",
+                                        v, fw[0], fw[1], fw[2], fw[3]);
+                          std::cerr << lbuf << '\n';
+                      }
+                  }
+              }
+            }
             if (m_vu1MscalCallback)
                 m_vu1MscalCallback(startPC, runTop, runItop);
+            // [tmp] item 4 (2026-12-18): post-run VF/VI dump for the i4dw kick.
+            // The 0x230 program's LQPCs load the 16 constant vectors into
+            // VF1..VF8, VF11, VF28-31; if this kick executed the load prologue
+            // those registers now hold the matrix directly.
+            if (v1dwPost)
+            {
+                v1dwPost = false;
+                if (g_tmpVu1)
+                {
+                    VU1State &vs = g_tmpVu1->state();
+                    for (int v = 0; v < 32; ++v)
+                    {
+                        uint32_t fw[4] = {0, 0, 0, 0};
+                        for (int c = 0; c < 4; ++c)
+                            std::memcpy(&fw[c], &vs.vf[v][c], 4);
+                        char lbuf[96] = {0};
+                        std::snprintf(lbuf, sizeof lbuf,
+                                      "[tmp] VU1DW post vf%02d = 0x%08x 0x%08x 0x%08x 0x%08x",
+                                      v, fw[0], fw[1], fw[2], fw[3]);
+                        std::cerr << lbuf << '\n';
+                    }
+                    for (int v = 0; v < 16; ++v)
+                    {
+                        char lbuf[48] = {0};
+                        std::snprintf(lbuf, sizeof lbuf, "[tmp] VU1DW post vi%02d = 0x%04x",
+                                      v, static_cast<uint32_t>(vs.vi[v]) & 0xFFFFu);
+                        std::cerr << lbuf << '\n';
+                    }
+                }
+            }
             continue;
         }
         else if (opcode == VIF_MSCNT)
@@ -438,6 +668,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                 vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
             vif1_regs.stat ^= (1u << 7); // toggle DBF
 
+            { // [tmp] Task 1: log every VU1 continuation (remove with [tmp] logs)
+                TMP_LOG("[tmp] VIF1 MSCNT f=" << g_vifLogFrame
+                                << " cmd=0x" << std::hex << cmd
+                                << " top=0x" << runTop << " itop=0x" << runItop
+                                << " dbf=" << std::dec << static_cast<int>(dbf) << '\n');
+            }
             if (m_vu1MscntCallback)
                 m_vu1MscntCallback(runTop, runItop);
             continue;
@@ -494,6 +730,32 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
             const bool truncated = qwCount > availableQw;
             if (qwCount > availableQw)
                 qwCount = availableQw;
+
+            { // [tmp] item 4 (2026-12-18): raw DIRECT qwords in the charcreate
+              // window. The per-mesh stream's GS-setup words (the viewport /
+              // clip registers needed to project the chunk's vertices) are
+              // decoded offline from these. Capped at 64 lines.
+                static int s_directLines = 0;
+                if (v1win && s_directLines < 64)
+                {
+                    char lbuf[512] = {0};
+                    int lo = std::snprintf(lbuf, sizeof lbuf,
+                                           "[tmp] V1DIR f=%u hl=%d imm=%u n=%u src=0x%x:",
+                                           v1f, (opcode == VIF_DIRECTHL) ? 1 : 0, imm, qwCount,
+                                           v1src + pos);
+                    for (uint32_t k = 0; k < 8u && k < qwCount; ++k)
+                    {
+                        uint32_t wv[4] = {0, 0, 0, 0};
+                        std::memcpy(wv, data + pos + k * 16u, 16u);
+                        lo += std::snprintf(lbuf + lo, sizeof lbuf - (size_t)lo,
+                                            " %08x %08x %08x %08x", wv[0], wv[1], wv[2], wv[3]);
+                        if (lo >= (int)sizeof lbuf)
+                            break;
+                    }
+                    std::cerr << lbuf << '\n';
+                    ++s_directLines;
+                }
+            }
 
             if (qwCount > 0)
             {
@@ -565,6 +827,23 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
 
             uint32_t totalBytes = sourceVectorCount * bytesPerVector;
             totalBytes = (totalBytes + 3) & ~3u;
+            { // [tmp] item 4: VIF1 UNPACK trace (charcreate window)
+                if (v1win)
+                {
+                    char wbuf[160];
+                    int woff = std::snprintf(wbuf, sizeof wbuf,
+                                             "[tmp] V1UNP f=%u cmd=0x%x num=%u vn=%u vl=%u mask=%u bytes=%u imm=0x%x tops=0x%x src=0x%x:",
+                                             v1f, cmd, num, vn, vl, maskEnable ? 1u : 0u, totalBytes, imm,
+                                             (vif1_regs.tops & 0x3FFu), v1src + pos);
+                    for (uint32_t k = 0; k < 4u && pos + k * 4u <= sizeBytes; ++k)
+                    {
+                        uint32_t wv = 0u;
+                        std::memcpy(&wv, data + pos + k * 4u, 4);
+                        woff += std::snprintf(wbuf + woff, sizeof wbuf - (size_t)woff, " 0x%x", wv);
+                    }
+                    std::cerr << wbuf << '\n';
+                }
+            }
 
             uint32_t vuAddr = (uint32_t)imm & 0x3FFu;
             if ((imm & 0x8000u) != 0u)

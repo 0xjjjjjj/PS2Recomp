@@ -11,8 +11,23 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iomanip>
 #include <limits>
 #include <ps2_log.h>
+#include <string>
+
+// [tmp] Task 1 (3D pipeline): current halogen display frame; defined in
+// halogen's src/main_headless_render.cpp, weak so other binaries still link.
+__attribute__((weak)) int g_vifLogFrame = 0;
+// [tmp] item 2: enable switch for the [tmp] per-event logs below (0 = off).
+// Halogen may provide a strong definition to re-enable. Remove with [tmp] logs.
+__attribute__((weak)) int g_vifTmpLog = 0;
+#define TMP_LOG(x)                                                                                                     \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (g_vifTmpLog)                                                                                               \
+            RUNTIME_ERROR(x);                                                                                          \
+    } while (0)
 
 namespace
 {
@@ -851,6 +866,13 @@ void VU1Interpreter::progressXgkick()
         m_xgkick.cycleCredit -= 2u;
         if (m_xgkick.copiedBytes > XgkickPipeline::kBufferSize - 16u)
         {
+            // [tmp] Task 1: tag XGKICK overflow so it can be told apart from
+            // decoder-reserved reports (both log instruction=0xfffffffb).
+            TMP_LOG("[tmp] VU1 XGKICK overflow(copied) f=" << g_vifLogFrame
+                            << " pc=0x" << std::hex << m_state.pc
+                            << " copied=0x" << m_xgkick.copiedBytes
+                            << " src=0x" << m_xgkick.sourceAddress
+                            << " dataSz=0x" << m_activeVuDataSize << std::dec << '\n');
             reportReservedInstruction(false, 0xFFFFFFFBu);
             m_xgkick.active = false;
             return;
@@ -890,6 +912,13 @@ void VU1Interpreter::progressXgkick()
 
             if (tagBytes > XgkickPipeline::kBufferSize - qwordOffset)
             {
+                // [tmp] Task 1: tag XGKICK overflow (see overflow(copied) above).
+                TMP_LOG("[tmp] VU1 XGKICK overflow(tag) f=" << g_vifLogFrame
+                                << " pc=0x" << std::hex << m_state.pc
+                                << " tagBytes=0x" << tagBytes
+                                << " nloop=0x" << nloop << " fmt=" << std::dec << static_cast<int>(format)
+                                << " nreg=" << static_cast<int>(nreg)
+                                << " qwoff=0x" << std::hex << qwordOffset << std::dec << '\n');
                 reportReservedInstruction(false, 0xFFFFFFFBu);
                 m_xgkick.active = false;
                 return;
@@ -932,6 +961,145 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
         return;
 
     const uint32_t sourceAddress = (qwordAddress * 16u) % m_activeVuDataSize;
+    { // [tmp] Task 1: log every XGKICK issue: issuing PC, VI16 value, source
+      // byte address, and the tag qword (w0,w1) plus first data qword (w2,w3)
+      // as present in VU1 data memory at issue time. Remove with [tmp] logs.
+        uint32_t w[4] = {0, 0, 0, 0};
+        std::memcpy(w, m_activeVuData + sourceAddress, sizeof(w));
+        TMP_LOG("[tmp] VU1 XGKICK f=" << g_vifLogFrame
+                        << " pc=0x" << std::hex << m_state.pc
+                        << " vi16=0x" << std::setw(4) << std::setfill('0') << qwordAddress
+                        << " src=0x" << std::setw(4) << sourceAddress
+                        << " w0=0x" << std::setw(8) << w[0]
+                        << " w1=0x" << std::setw(8) << w[1]
+                        << " w2=0x" << std::setw(8) << w[2]
+                        << " w3=0x" << std::setw(8) << w[3] << std::dec << '\n');
+    }
+    { // [tmp] Task 2: (a) payload dumps for healthy kicks in frames 5000..5399
+      // (tag + first min(4,NLOOP) loops, capped at 8 regs/loop); (b) one-shot
+      // stale-kick context at the first pc=0x33f8 issue: VI/VF/TOP/ITOP state,
+      // plus full VU1 code and data memory. Remove with [tmp] logs.
+        static bool s_codeDumped = false;
+        static bool s_dataDumped = false;
+        static bool s_staleDumped = false;
+        static uint32_t s_count[3] = {0, 0, 0};
+        static const uint32_t s_pcs[3] = {0x2fd8u, 0x2b48u, 0x33e0u};
+        const int f = g_vifLogFrame;
+        for (int k = 0; k < 3; ++k)
+        {
+            if (m_state.pc != s_pcs[k] || f < 5000 || f >= 5400)
+                continue;
+            if (s_count[k] % 4000u == 0u)
+            {
+                uint32_t w[4] = {0, 0, 0, 0};
+                std::memcpy(w, m_activeVuData + sourceAddress, sizeof(w));
+                const uint64_t tagLo = (static_cast<uint64_t>(w[1]) << 32) | w[0];
+                const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
+                const uint32_t format = static_cast<uint32_t>((tagLo >> 58) & 0x3u);
+                uint32_t nreg = static_cast<uint32_t>((tagLo >> 60) & 0xFu);
+                if (nreg == 0u)
+                    nreg = 16u;
+                const uint32_t loops = nloop < 4u ? nloop : 4u;
+                const uint32_t regs = nreg < 8u ? nreg : 8u;
+                const uint32_t bytes = 16u + loops * regs * 16u;
+                TMP_LOG("[tmp] VU1 PAYLOAD f=" << f
+                                << " pc=0x" << std::hex << m_state.pc
+                                << " src=0x" << sourceAddress
+                                << " nloop=0x" << nloop
+                                << " fmt=" << std::dec << static_cast<int>(format)
+                                << " nreg=" << static_cast<int>(nreg)
+                                << " eop=" << static_cast<int>((tagLo >> 15) & 1u)
+                                << std::hex << " data:");
+                for (uint32_t off = 0u; off < bytes; off += 16u)
+                {
+                    uint32_t q[4];
+                    std::memcpy(q, m_activeVuData + sourceAddress + off, sizeof(q));
+                    RUNTIME_ERROR("  q" << std::dec << std::setw(3) << (off / 16u)
+                                    << std::hex << ": 0x" << std::setw(8) << q[0]
+                                    << " 0x" << std::setw(8) << q[1]
+                                    << " 0x" << std::setw(8) << q[2]
+                                    << " 0x" << std::setw(8) << q[3] << std::dec);
+                }
+            }
+            ++s_count[k];
+        }
+        if (m_state.pc == 0x33f8u && !s_staleDumped)
+        {
+            s_staleDumped = true;
+            uint32_t pbits = 0;
+            std::memcpy(&pbits, &m_state.p, sizeof(pbits));
+            TMP_LOG("[tmp] VU1 STALE f=" << f
+                            << " pc=0x" << std::hex << m_state.pc
+                            << " src=0x" << sourceAddress
+                            << " top=0x" << (m_state.top & 0x3FFu)
+                            << " itop=0x" << (m_state.itop & 0x3FFu)
+                            << " p=0x" << pbits
+                            << " r=0x" << m_state.r << std::dec);
+            for (int v = 0; v < 16; v += 4)
+                TMP_LOG("[tmp] VU1 STALE vi" << v << " = 0x" << std::hex
+                                << std::setw(4) << std::setfill('0')
+                                << (static_cast<uint32_t>(m_state.vi[v]) & 0xFFFFu)
+                                << " vi" << v + 1 << " = 0x"
+                                << std::setw(4) << (static_cast<uint32_t>(m_state.vi[v + 1]) & 0xFFFFu)
+                                << " vi" << v + 2 << " = 0x"
+                                << std::setw(4) << (static_cast<uint32_t>(m_state.vi[v + 2]) & 0xFFFFu)
+                                << " vi" << v + 3 << " = 0x"
+                                << std::setw(4) << (static_cast<uint32_t>(m_state.vi[v + 3]) & 0xFFFFu)
+                                << std::setfill(' ') << std::dec);
+            for (int v = 0; v < 32; ++v)
+            {
+                uint32_t fw[4];
+                for (int c = 0; c < 4; ++c)
+                    std::memcpy(&fw[c], &m_state.vf[v][c], 4);
+                TMP_LOG("[tmp] VU1 STALE vf" << std::setw(2) << v << " = 0x"
+                                << std::hex << std::setw(8) << fw[0] << " 0x"
+                                << std::setw(8) << fw[1] << " 0x" << std::setw(8) << fw[2]
+                                << " 0x" << std::setw(8) << fw[3] << std::dec);
+            }
+            if (m_activeMemory && !s_codeDumped)
+            {
+                const uint8_t *code = m_activeMemory->getVU1Code();
+                if (code)
+                {
+                    s_codeDumped = true;
+                    const uint32_t codeEnd = 0x3440u;
+                    for (uint32_t off = 0u; off < codeEnd; off += 64u)
+                    {
+                        uint32_t cw[16];
+                        std::memcpy(cw, code + off, sizeof(cw));
+                        std::string line = "[tmp] VU1 CODE 0x" + [] (uint32_t o) {
+                            char b[8]; std::snprintf(b, sizeof(b), "%04x", o); return std::string(b);
+                        }(off) + " ";
+                        for (int c2 = 0; c2 < 16; ++c2)
+                        {
+                            char b[10]; std::snprintf(b, sizeof(b), "%08x", cw[c2]);
+                            line += b;
+                        }
+                        RUNTIME_ERROR(line << std::endl);
+                    }
+                }
+            }
+            if (!s_dataDumped)
+            {
+                s_dataDumped = true;
+                const uint32_t dataEnd = 0x4000u;
+                for (uint32_t off = 0u; off < dataEnd; off += 64u)
+                {
+                    uint32_t dw[16];
+                    std::memcpy(dw, m_activeVuData + off, sizeof(dw));
+                    std::string line = "[tmp] VU1 DATA 0x" + [] (uint32_t o) {
+                        char b[8]; std::snprintf(b, sizeof(b), "%04x", o); return std::string(b);
+                    }(off) + " ";
+                    for (int c2 = 0; c2 < 16; ++c2)
+                    {
+                        char b[10]; std::snprintf(b, sizeof(b), "%08x", dw[c2]);
+                        line += b;
+                    }
+                    RUNTIME_ERROR(line << std::endl);
+                }
+            }
+        }
+    }
     m_xgkick = {};
     m_xgkick.active = true;
     m_xgkick.sourceAddress = sourceAddress;
@@ -1644,6 +1812,18 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         const DecodedInstructionPair decoded = getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc);
         if (decoded.upperUsage.reserved || decoded.lowerUsage.reserved)
         {
+            { // [tmp] Task 1: dump the raw 128-bit pair being decoded, so a
+              // reserved report ties to what microcode actually holds at the PC.
+                uint8_t pwbuf[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+                if (vuCode && m_state.pc + 8u <= codeSize)
+                    std::memcpy(pwbuf, vuCode + m_state.pc, 8u);
+                uint32_t pw0 = 0, pw1 = 0;
+                std::memcpy(&pw0, pwbuf, 4u);
+                std::memcpy(&pw1, pwbuf + 4, 4u);
+                TMP_LOG("[tmp] VU1 decode-reserved f=" << g_vifLogFrame
+                                << " pc=0x" << std::hex << m_state.pc
+                                << " pair=0x" << pw0 << ' ' << pw1 << '\n');
+            }
             reportReservedInstruction(decoded.upperUsage.reserved, decoded.upperUsage.reserved ? decoded.upper : decoded.lower);
             break;
         }

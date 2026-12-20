@@ -1,4 +1,8 @@
 #include "runtime/gs/gs_frontend.h"
+
+// [tmp] item 4 (2026-12-19): host presentation frame for the GS viewport log;
+// strong definition in src/main_headless_render.cpp.
+__attribute__((weak)) int g_vifLogFrame = 0;
 #include "runtime/gs/gs_cpu_backend.h"
 #include "ps2_log.h"
 #include "runtime/ps2_memory.h"
@@ -13,6 +17,42 @@
 namespace
 {
     static constexpr uint32_t kHostFrameWidth = 640u;
+
+    // [tmp] item 4 (2026-12-19): GS viewport (XYOFFSET + SCISSOR, both contexts)
+    // log for the 82-vertex replay-packet projection. Window f[5000,5800) =
+    // character creation; fixed-frame snapshots fire once each, XYOFFSET/SCISSOR
+    // write changes are change-detected and capped.
+    void printGsViewportTail(const GSContext *ctx)
+    {
+        std::cerr << " xy0=(" << ctx[0].xyoffset.ofx << "," << ctx[0].xyoffset.ofy << ")"
+                  << " xy1=(" << ctx[1].xyoffset.ofx << "," << ctx[1].xyoffset.ofy << ")"
+                  << " sc0=(" << ctx[0].scissor.x0 << "," << ctx[0].scissor.y0 << ","
+                  << ctx[0].scissor.x1 << "," << ctx[0].scissor.y1 << ")"
+                  << " sc1=(" << ctx[1].scissor.x0 << "," << ctx[1].scissor.y0 << ","
+                  << ctx[1].scissor.x1 << "," << ctx[1].scissor.y1 << ")" << std::endl;
+    }
+
+    void gsViewportSnapshotLog(const GSContext *ctx)
+    {
+        std::cerr << "[tmp] GSVIEW snap f=" << g_vifLogFrame;
+        printGsViewportTail(ctx);
+    }
+
+    void gsViewportChangeLog(char what, int ci, const GSContext *ctx, uint64_t key)
+    {
+        const int f = g_vifLogFrame;
+        if (f < 5000 || f >= 5800)
+            return;
+        static uint64_t lastKey[2][2] = {{~0ull, ~0ull}, {~0ull, ~0ull}};
+        static int changes = 0;
+        const int wi = (what == 'x') ? 0 : 1;
+        if (key == lastKey[wi][ci] || changes >= 32)
+            return;
+        lastKey[wi][ci] = key;
+        ++changes;
+        std::cerr << "[tmp] GSVIEW chg=" << what << " f=" << f << " ci=" << ci;
+        printGsViewportTail(ctx);
+    }
 
     GSPrimReg decodePrimRegister(uint64_t value)
     {
@@ -1073,6 +1113,24 @@ void GS::setIntcCauseCallback(std::function<void(uint32_t)> callback)
 
 void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
 {
+    // [tmp] item 4 (2026-12-19): viewport snapshots during character creation
+    {
+        static const int kSnapFrames[3] = {5001, 5400, 5799};
+        static bool fired[3] = {false, false, false};
+        const int f = g_vifLogFrame;
+        if (f >= 5000 && f < 5800)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                if (!fired[i] && f >= kSnapFrames[i] && f < kSnapFrames[i] + 16)
+                {
+                    fired[i] = true;
+                    gsViewportSnapshotLog(m_ctx);
+                    break;
+                }
+            }
+        }
+    }
     const bool interestingReg =
         regAddr == GS_REG_PRIM ||
         regAddr == GS_REG_RGBAQ ||
@@ -1285,6 +1343,8 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
         int ci = (regAddr == GS_REG_XYOFFSET_2) ? 1 : 0;
         m_ctx[ci].xyoffset.ofx = static_cast<uint16_t>(value & 0xFFFF);
         m_ctx[ci].xyoffset.ofy = static_cast<uint16_t>((value >> 32) & 0xFFFF);
+        // [tmp] item 4 (2026-12-19)
+        gsViewportChangeLog('x', ci, m_ctx, value);
         break;
     }
     case GS_REG_PRMODECONT:
@@ -1319,6 +1379,8 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
         m_ctx[ci].scissor.x1 = static_cast<uint16_t>((value >> 16) & 0x7FF);
         m_ctx[ci].scissor.y0 = static_cast<uint16_t>((value >> 32) & 0x7FF);
         m_ctx[ci].scissor.y1 = static_cast<uint16_t>((value >> 48) & 0x7FF);
+        // [tmp] item 4 (2026-12-19)
+        gsViewportChangeLog('s', ci, m_ctx, value);
         break;
     }
     case GS_REG_ALPHA_1:
