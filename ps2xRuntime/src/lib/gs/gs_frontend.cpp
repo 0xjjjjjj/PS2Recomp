@@ -687,6 +687,77 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
         return;
 
+    // [tmp] item 5 (2026-12-20): capture every packed-GIF geometry packet the GS
+    // consumes during charcreate (window f[5000,5800)) for the offline hut
+    // projection test. Per packet record: tag lo/hi, frame, xyoffset(ctx0),
+    // payload size, payload bytes -> /tmp/i5_gifpackets.bin. Geometry = some
+    // register in the tag's list is XYZF2 (0x4) or XYZ2 (0x5). Capped at 800
+    // packets / 96 MiB; non-packed transfers get a one-line stderr note only.
+    // i5b: run i5a burned its 800-packet cap on the pre-charcreate intro
+    // (f5000-5006); charcreate arrived at ~f5350 there. Capture whole snapshot
+    // frames instead of a continuous window; pacing varies by +-200 frames
+    // between runs, so sample every 100 frames over 5200-5800.
+    static const int kI5SnapFrames[] = {5200, 5300, 5400, 5500, 5600, 5700, 5800};
+    const bool i5Snap = []
+    {
+        for (int f : kI5SnapFrames)
+            if (g_vifLogFrame == f)
+                return true;
+        return false;
+    }();
+    if (i5Snap)
+    {
+        static uint32_t capPkts = 0;
+        static uint64_t capBytes = 0;
+        static int capLog = 0;
+        static FILE *capFile = nullptr;
+        const bool packed = visitPackedGifPacket(
+            data, sizeBytes, [&](const PackedGifPacketTag &tag)
+            {
+                bool geom = false;
+                for (uint32_t r = 0; r < tag.nreg; ++r)
+                    if (tag.regs[r] == 0x4u || tag.regs[r] == 0x5u)
+                        geom = true;
+                if (!geom || tag.nloop == 0u)
+                    return true;
+                const uint32_t payloadBytes = tag.nloop * tag.nreg * 16u;
+                if (capFile == nullptr)
+                    capFile = fopen("/tmp/i5_gifpackets.bin", "wb");
+                if (capFile != nullptr && capPkts < 4000u && capBytes < (192ull << 20))
+                {
+                    const uint32_t frame = static_cast<uint32_t>(g_vifLogFrame);
+                    const uint32_t ofx = static_cast<uint32_t>(m_ctx[0].xyoffset.ofx);
+                    const uint32_t ofy = static_cast<uint32_t>(m_ctx[0].xyoffset.ofy);
+                    fwrite(&tag.lo, 8, 1, capFile);
+                    fwrite(&tag.hi, 8, 1, capFile);
+                    fwrite(&frame, 4, 1, capFile);
+                    fwrite(&ofx, 4, 1, capFile);
+                    fwrite(&ofy, 4, 1, capFile);
+                    fwrite(&payloadBytes, 4, 1, capFile);
+                    fwrite(data + tag.payloadOffset, 1, payloadBytes, capFile);
+                    ++capPkts;
+                    capBytes += payloadBytes;
+                }
+                if (capLog < 4000)
+                {
+                    ++capLog;
+                    std::cerr << "[tmp] GSCAP f=" << g_vifLogFrame
+                              << " lo=0x" << std::hex << tag.lo << " hi=0x" << tag.hi
+                              << std::dec << " nloop=" << tag.nloop
+                              << " nreg=" << tag.nreg
+                              << " payload=" << payloadBytes
+                              << " pkts=" << capPkts << std::endl;
+                }
+                return true;
+            });
+        if (!packed && capLog < 4000)
+        {
+            ++capLog;
+            std::cerr << "[tmp] GSCAP-nopack f=" << g_vifLogFrame
+                      << " size=" << sizeBytes << std::endl;
+        }
+    }
+
     PS2_IF_AGRESSIVE_LOGS({
         const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
         if (packetIndex < 48u)
