@@ -716,6 +716,29 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     static int i6SigLog = 0;
     static FILE *i6File = nullptr;
     const int i6Cur = g_vifLogFrame;
+    // [tmp] round-2 item 1 (resumed): once per frame inside the charcreate
+    // window, snapshot the display registers the CRTC reads (PMODE via the
+    // sceGs syscalls, DISPFB/DISPLAY via regAddr 0x59-0x5c) plus both
+    // contexts' frame regs, so the walkway's buffer and the displayed
+    // rectangle can be derived offline.
+    static int i6RegFrame = -1;
+    if (i6Cur != i6RegFrame && i6Cur >= 4800 && i6Cur <= 6200 &&
+        m_privRegs != nullptr)
+    {
+        i6RegFrame = i6Cur;
+        std::cerr << "[tmp] GSREGS f=" << i6Cur
+                  << " pmode=0x" << std::hex << m_privRegs->pmode
+                  << " dispfb1=0x" << m_privRegs->dispfb1
+                  << " display1=0x" << m_privRegs->display1
+                  << " dispfb2=0x" << m_privRegs->dispfb2
+                  << " display2=0x" << m_privRegs->display2
+                  << std::dec
+                  << " c0fbp=" << m_ctx[0].frame.fbp
+                  << " c0fbw=" << m_ctx[0].frame.fbw
+                  << " c1fbp=" << m_ctx[1].frame.fbp
+                  << " c1fbw=" << m_ctx[1].frame.fbw << std::endl;
+    }
+    bool i6SigSeen = false;
     const bool i6Packed = visitPackedGifPacket(
         data, sizeBytes, [&](const PackedGifPacketTag &tag)
         {
@@ -749,6 +772,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
                         break;
                     }
                 }
+            i6SigSeen = sig;
             if (sig && i6SigLog < 400)
             {
                 ++i6SigLog;
@@ -833,7 +857,34 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
             }
             return true;
         });
+    if (!i6Packed)
+    {
+        // [tmp] round-2 item 1: non-packed transfers matter here because the
+        // scene->display copy pass may arrive as one; count + first few sizes.
+        static int i6NopackLog = 0;
+        static uint32_t i6NopackCount = 0;
+        ++i6NopackCount;
+        if (i6NopackLog < 40 && g_vifLogFrame >= 4800 && g_vifLogFrame <= 6200)
+        {
+            ++i6NopackLog;
+            std::cerr << "[tmp] GSCAP-nopack f=" << g_vifLogFrame
+                      << " size=" << sizeBytes << std::endl;
+        }
+    }
     (void)i6Packed;
+    // [tmp] after the packet is processed, m_prim.ctxt holds the context its
+    // draw list set; log that context's FRAME/XYOFFSET/SCISSOR for signature
+    // packets so the walkway's own drawing context is known.
+    if (i6SigSeen)
+    {
+        const GSContext &c6 = m_ctx[m_prim.ctxt ? 1 : 0];
+        std::cerr << "[tmp] GSCAPCTX f=" << i6Cur
+                  << " ctx=" << (m_prim.ctxt ? 1 : 0)
+                  << " fbp=" << c6.frame.fbp << " fbw=" << c6.frame.fbw
+                  << " xy=(" << c6.xyoffset.ofx << "," << c6.xyoffset.ofy << ")"
+                  << " sc=(" << c6.scissor.x0 << "," << c6.scissor.x1 << ","
+                  << c6.scissor.y0 << "," << c6.scissor.y1 << ")" << std::endl;
+    }
 
     PS2_IF_AGRESSIVE_LOGS({
         const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
@@ -1600,6 +1651,24 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     {
         m_trxdir = static_cast<uint32_t>(value & 0x3);
 
+        // [tmp] round-2 item 1 (resumed): the scene is drawn into ctx frame
+        // page 0 (fbw 20 = 1280 px) while DISPFB2 points at a 640-px surface
+        // (pages 280/350); log every transfer so the copy/downsample pass
+        // between them can be measured offline. Capped to keep the log small.
+        static int i6BlitLog = 0;
+        if (i6BlitLog < 2000 && g_vifLogFrame >= 4800 && g_vifLogFrame <= 6200)
+        {
+            ++i6BlitLog;
+            std::cerr << "[tmp] GSBLIT f=" << g_vifLogFrame
+                      << " sbp=" << m_bitbltbuf.sbp << " sbw=" << (int)m_bitbltbuf.sbw
+                      << " spsm=" << (int)m_bitbltbuf.spsm
+                      << " dbp=" << m_bitbltbuf.dbp << " dbw=" << (int)m_bitbltbuf.dbw
+                      << " dpsm=" << (int)m_bitbltbuf.dpsm
+                      << " ssax=" << m_trxpos.ssax << " ssay=" << m_trxpos.ssay
+                      << " dsax=" << m_trxpos.dsax << " dsay=" << m_trxpos.dsay
+                      << " dir=" << m_trxdir << std::endl;
+        }
+
         if (m_backend)
         {
             GSTransferCommand command{};
@@ -1952,6 +2021,21 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
                              x0 <= 0 && y0 <= 0 && xEnd >= 639 && yEnd >= 447;
     if (displayCopy)
     {
+        // [tmp] round-2 item 1 (resumed): this is the scene->display copy pass;
+        // log its geometry so the mapping can be derived from the draw itself.
+        static int i6CopyLog = 0;
+        if (i6CopyLog < 50)
+        {
+            ++i6CopyLog;
+            std::cerr << "[tmp] GSDISC f=" << g_vifLogFrame
+                      << " cfbp=" << ctx.frame.fbp << " cfbw=" << ctx.frame.fbw
+                      << " xy=(" << ctx.xyoffset.ofx << ","
+                      << ctx.xyoffset.ofy << ")"
+                      << " tex=(" << ctx.tex0.tbp0 << "," << ctx.tex0.tbw
+                      << "," << (int)ctx.tex0.psm << ")"
+                      << " quad=(" << x0 << "," << y0 << ")-(" << xEnd
+                      << "," << yEnd << ")" << std::endl;
+        }
         m_preferredDisplaySourceFrame = {ctx.tex0.tbp0, ctx.tex0.tbw, ctx.tex0.psm, 0u};
         m_preferredDisplayDestFbp = ctx.frame.fbp;
         m_hasPreferredDisplaySource = true;
