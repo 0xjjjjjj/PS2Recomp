@@ -8,6 +8,8 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 #include "runtime/ps2_memory.h"
 #include <atomic>
 #include <algorithm>
+#include <deque>
+#include <vector>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -687,76 +689,151 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
         return;
 
-    // [tmp] item 5 (2026-12-20): capture every packed-GIF geometry packet the GS
-    // consumes during charcreate (window f[5000,5800)) for the offline hut
-    // projection test. Per packet record: tag lo/hi, frame, xyoffset(ctx0),
-    // payload size, payload bytes -> /tmp/i5_gifpackets.bin. Geometry = some
-    // register in the tag's list is XYZF2 (0x4) or XYZ2 (0x5). Capped at 800
-    // packets / 96 MiB; non-packed transfers get a one-line stderr note only.
-    // i5b: run i5a burned its 800-packet cap on the pre-charcreate intro
-    // (f5000-5006); charcreate arrived at ~f5350 there. Capture whole snapshot
-    // frames instead of a continuous window; pacing varies by +-200 frames
-    // between runs, so sample every 100 frames over 5200-5800.
-    static const int kI5SnapFrames[] = {5200, 5300, 5400, 5500, 5600, 5700, 5800};
-    const bool i5Snap = []
+    // [tmp] round-2 item 1 (2026-12-21): signature-triggered capture. The
+    // walkway signature is >=1 vertex of a packed geometry packet at raw
+    // x in [39000,45000], y in [34000,35500] (item 4's verified zone, f5001).
+    // i5b showed the snapshot frames f5200-5800 contain no such vertex, so an
+    // in-memory ring of the last 3 frames is kept; on the first trigger the
+    // ring frames [F-2,F] plus live packets up to F+2 are written to
+    // /tmp/i6_gifpackets.bin (re-arm allowed after 20 frames, global cap
+    // 4000 pkts / 192 MiB). Every signature hit is logged to stderr even when
+    // not dumped, so a run without a dump still says where the zone lives.
+    struct I6Pkt
     {
-        for (int f : kI5SnapFrames)
-            if (g_vifLogFrame == f)
-                return true;
-        return false;
-    }();
-    if (i5Snap)
-    {
-        static uint32_t capPkts = 0;
-        static uint64_t capBytes = 0;
-        static int capLog = 0;
-        static FILE *capFile = nullptr;
-        const bool packed = visitPackedGifPacket(
-            data, sizeBytes, [&](const PackedGifPacketTag &tag)
-            {
-                bool geom = false;
-                for (uint32_t r = 0; r < tag.nreg; ++r)
-                    if (tag.regs[r] == 0x4u || tag.regs[r] == 0x5u)
-                        geom = true;
-                if (!geom || tag.nloop == 0u)
-                    return true;
-                const uint32_t payloadBytes = tag.nloop * tag.nreg * 16u;
-                if (capFile == nullptr)
-                    capFile = fopen("/tmp/i5_gifpackets.bin", "wb");
-                if (capFile != nullptr && capPkts < 4000u && capBytes < (192ull << 20))
-                {
-                    const uint32_t frame = static_cast<uint32_t>(g_vifLogFrame);
-                    const uint32_t ofx = static_cast<uint32_t>(m_ctx[0].xyoffset.ofx);
-                    const uint32_t ofy = static_cast<uint32_t>(m_ctx[0].xyoffset.ofy);
-                    fwrite(&tag.lo, 8, 1, capFile);
-                    fwrite(&tag.hi, 8, 1, capFile);
-                    fwrite(&frame, 4, 1, capFile);
-                    fwrite(&ofx, 4, 1, capFile);
-                    fwrite(&ofy, 4, 1, capFile);
-                    fwrite(&payloadBytes, 4, 1, capFile);
-                    fwrite(data + tag.payloadOffset, 1, payloadBytes, capFile);
-                    ++capPkts;
-                    capBytes += payloadBytes;
-                }
-                if (capLog < 4000)
-                {
-                    ++capLog;
-                    std::cerr << "[tmp] GSCAP f=" << g_vifLogFrame
-                              << " lo=0x" << std::hex << tag.lo << " hi=0x" << tag.hi
-                              << std::dec << " nloop=" << tag.nloop
-                              << " nreg=" << tag.nreg
-                              << " payload=" << payloadBytes
-                              << " pkts=" << capPkts << std::endl;
-                }
-                return true;
-            });
-        if (!packed && capLog < 4000)
+        uint32_t frame;
+        uint32_t ofx;
+        uint32_t ofy;
+        uint64_t lo;
+        uint64_t hi;
+        std::vector<uint8_t> payload;
+    };
+    static std::deque<I6Pkt> i6Ring;
+    static int i6Dumping = 0;
+    static uint32_t i6DumpUntil = 0;
+    static uint32_t i6CapPkts = 0;
+    static uint64_t i6CapBytes = 0;
+    static int i6LastTrig = -1000;
+    static int i6SigLog = 0;
+    static FILE *i6File = nullptr;
+    const int i6Cur = g_vifLogFrame;
+    const bool i6Packed = visitPackedGifPacket(
+        data, sizeBytes, [&](const PackedGifPacketTag &tag)
         {
-            ++capLog;
-            std::cerr << "[tmp] GSCAP-nopack f=" << g_vifLogFrame
-                      << " size=" << sizeBytes << std::endl;
-        }
-    }
+            bool geom = false;
+            for (uint32_t r = 0; r < tag.nreg; ++r)
+                if (tag.regs[r] == 0x4u || tag.regs[r] == 0x5u)
+                    geom = true;
+            if (!geom || tag.nloop == 0u)
+                return true;
+            const uint32_t payloadBytes = tag.nloop * tag.nreg * 16u;
+            if ((uint64_t)tag.payloadOffset + payloadBytes > sizeBytes)
+                return true;
+            // signature scan: XYZF2/XYZ2 slot, x/y are the low/high 16 bits
+            // of the slot's first 8 bytes (same layout as i5_captures.py).
+            bool sig = false;
+            const uint8_t *pl = data + tag.payloadOffset;
+            for (uint32_t i = 0; i < tag.nloop && !sig; ++i)
+                for (uint32_t r = 0; r < tag.nreg; ++r)
+                {
+                    if (tag.regs[r] != 0x4u && tag.regs[r] != 0x5u)
+                        continue;
+                    const size_t off = (size_t)(i * tag.nreg + r) * 16u;
+                    uint64_t l;
+                    std::memcpy(&l, pl + off, 8);
+                    const uint32_t x = (uint32_t)(l & 0xFFFFu);
+                    const uint32_t y = (uint32_t)((l >> 32) & 0xFFFFu);
+                    if (x >= 39000u && x <= 45000u &&
+                        y >= 34000u && y <= 35500u)
+                    {
+                        sig = true;
+                        break;
+                    }
+                }
+            if (sig && i6SigLog < 400)
+            {
+                ++i6SigLog;
+                std::cerr << "[tmp] GSCAPSIG f=" << i6Cur
+                          << " lo=0x" << std::hex << tag.lo << " hi=0x" << tag.hi
+                          << std::dec << " nloop=" << tag.nloop
+                          << " xy=(" << m_ctx[0].xyoffset.ofx << ","
+                          << m_ctx[0].xyoffset.ofy << ")"
+                          << " dumping=" << i6Dumping << std::endl;
+            }
+            I6Pkt pkt;
+            pkt.frame = (uint32_t)i6Cur;
+            pkt.ofx = (uint32_t)m_ctx[0].xyoffset.ofx;
+            pkt.ofy = (uint32_t)m_ctx[0].xyoffset.ofy;
+            pkt.lo = tag.lo;
+            pkt.hi = tag.hi;
+            pkt.payload.assign(pl, pl + payloadBytes);
+            i6Ring.push_back(pkt);  // copy: the dump branch below re-reads payload
+            while (!i6Ring.empty() && i6Ring.front().frame < i6Cur - 2)
+                i6Ring.pop_front();
+            if (i6Dumping)
+            {
+                if (i6Cur > i6DumpUntil)
+                {
+                    if (i6File)
+                        fflush(i6File);   // timeout-kill must not lose the tail
+                    i6Dumping = 0;
+                    std::cerr << "[tmp] GSCAPDONE pkts=" << i6CapPkts
+                              << " bytes=" << i6CapBytes << std::endl;
+                }
+                else if (i6CapPkts < 12000u &&
+                         i6CapBytes < (384ull << 20))
+                {
+                    if (i6File != nullptr)
+                    {
+                        fwrite(&pkt.lo, 8, 1, i6File);
+                        fwrite(&pkt.hi, 8, 1, i6File);
+                        fwrite(&pkt.frame, 4, 1, i6File);
+                        fwrite(&pkt.ofx, 4, 1, i6File);
+                        fwrite(&pkt.ofy, 4, 1, i6File);
+                        fwrite(&payloadBytes, 4, 1, i6File);
+                        fwrite(pkt.payload.data(), 1, payloadBytes, i6File);
+                        ++i6CapPkts;
+                        i6CapBytes += payloadBytes;
+                    }
+                }
+            }
+            else if (sig && i6Cur >= 4900 && i6Cur - i6LastTrig > 20)
+            {
+                i6LastTrig = i6Cur;
+                i6Dumping = 1;
+                i6DumpUntil = i6Cur + 2;
+                if (i6File == nullptr)
+                    i6File = fopen("/tmp/i6_gifpackets.bin", "wb");  // once, kept open
+                int flushed = 0;
+                for (const I6Pkt &rp : i6Ring)
+                {
+                    if (rp.frame < (uint32_t)(i6Cur - 2))
+                        continue;
+                    if (i6CapPkts >= 12000u ||
+                        i6CapBytes >= (384ull << 20))
+                        break;
+                    if (i6File == nullptr)
+                        break;
+                    fwrite(&rp.lo, 8, 1, i6File);
+                    fwrite(&rp.hi, 8, 1, i6File);
+                    fwrite(&rp.frame, 4, 1, i6File);
+                    fwrite(&rp.ofx, 4, 1, i6File);
+                    fwrite(&rp.ofy, 4, 1, i6File);
+                    const uint32_t n = (uint32_t)rp.payload.size();
+                    fwrite(&n, 4, 1, i6File);
+                    fwrite(rp.payload.data(), 1, n, i6File);
+                    ++i6CapPkts;
+                    i6CapBytes += n;
+                    ++flushed;
+                }
+                std::cerr << "[tmp] GSCAPTRIG f=" << i6Cur
+                          << " flushed=" << flushed
+                          << " until=" << i6DumpUntil << std::endl;
+                if (i6File)
+                    fflush(i6File);
+            }
+            return true;
+        });
+    (void)i6Packed;
 
     PS2_IF_AGRESSIVE_LOGS({
         const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
