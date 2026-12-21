@@ -680,11 +680,29 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
     return true;
 }
 
+// [tmp] round-2 item 4 (2026-12-21): observe-only feed for halogen's native
+// rasteriser; src/native_raster.cpp defines the strong symbol. Weak so every
+// other embedder links unchanged. Called once per GIF transfer before any
+// processing, with no effect on control flow.
+__attribute__((weak, noinline, used)) void gsNativeRasterObserve(const uint8_t *data,
+                                                 uint32_t sizeBytes,
+                                                 uint32_t frame, uint32_t ofx,
+                                                 uint32_t ofy)
+{
+    (void)data;
+    (void)sizeBytes;
+    (void)frame;
+    (void)ofx;
+    (void)ofy;
+}
+
 void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     if (!data || sizeBytes < 16 || !m_backend)
         return;
+    gsNativeRasterObserve(data, sizeBytes, g_vifLogFrame,
+                          m_ctx[0].xyoffset.ofx, m_ctx[0].xyoffset.ofy);
 
     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
         return;
