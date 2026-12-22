@@ -462,6 +462,10 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
         else if (opcode == VIF_MSCAL || opcode == VIF_MSCALF)
         {
             uint32_t startPC = (uint32_t)imm * 8u;
+            // [tmp] round-2 item 00: remember which microprogram is executing;
+            // the XGKICK it feeds stamps its GIF packets with this entry.
+            extern uint32_t g_tmpGsProvenance;
+            g_tmpGsProvenance = startPC;
 
             const uint32_t runTop = vif1_regs.tops & 0x3FFu;
             const uint32_t runItop = vif1_regs.itops & 0x3FFu;

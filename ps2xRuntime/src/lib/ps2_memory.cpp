@@ -2322,6 +2322,11 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
         flushMaskedPath3Packets(false);
     }
 
+    // [tmp] round-2 item 00: DMA-origin sends clear the provenance so a
+    // packet drained later cannot inherit a stale VU microprogram stamp.
+    extern uint32_t g_tmpGsProvenance;
+    if (pathId != GifPathId::Path1)
+        g_tmpGsProvenance = 0xFFFFFFFFu;
     if (m_gifArbiter)
         m_gifArbiter->submit(pathId, data, sizeBytes, path2DirectHl);
     else if (m_gifPacketCallback)

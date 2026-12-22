@@ -680,6 +680,13 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
     return true;
 }
 
+// [tmp] round-2 item 00 (2026-12-21): provenance of the GIF packet in flight.
+// Set by VIF1 MSCAL to the VU1 microprogram startPC that is executing, and
+// cleared to 0xFFFFFFFF by submitGifPacket for every non-Path1 (DMA) send, so
+// a packet drained synchronously from an XGKICK carries the program that
+// produced it. Written into the item-0 capture record's unused pad u16.
+uint32_t g_tmpGsProvenance = 0xFFFFFFFFu;
+
 // [tmp] round-2 item 4 (2026-12-21): observe-only feed for halogen's native
 // rasteriser; src/native_raster.cpp defines the strong symbol. Weak so every
 // other embedder links unchanged. Called once per GIF transfer before any
@@ -801,7 +808,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
         const uint32_t n = static_cast<uint32_t>(p.payload.size());
         const uint8_t b6[6] = {p.ctxt, p.primType, p.fbw, p.texPsm,
                                p.texTbw, p.texCsa};
-        const uint16_t pad0 = 0;
+        const uint16_t pad0 = static_cast<uint16_t>(g_tmpGsProvenance & 0xFFFF);
         const uint16_t sc[4] = {p.sx0, p.sy0, p.sx1, p.sy1};
         fwrite(&p.lo, 8, 1, f);
         fwrite(&p.hi, 8, 1, f);
