@@ -314,7 +314,10 @@ private:
                              bool useLocalMemoryLayout,
                              bool frameBaseIsPages,
                              uint32_t sourceOriginX,
-                             uint32_t sourceOriginY) const;
+                             uint32_t sourceOriginY,
+                             // [tmp] item 5a: output row stride in pixels; the
+                             // scene-buffer dump passes 1280 for a full-width copy.
+                             uint32_t outStride = 640u) const;
 
     using WriteVramFunc = void (*)(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
     using ReadVramFunc = uint32_t (*)(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t);

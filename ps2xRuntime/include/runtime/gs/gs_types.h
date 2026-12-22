@@ -298,6 +298,12 @@ struct PresentationFrame
     uint32_t displayFbp = 0;
     uint32_t sourceFbp = 0;
     bool usedPreferred = false;
+    // [tmp] round-2 item 7 A12 (2026-12-22): extra window of the same source
+    // FBP, columns [640,1280). Probes whether the village lives outside the
+    // 640-column display clamp (PARKING: gs_cpu_backend kHostFrameWidth).
+    std::vector<uint8_t> rightPixels;
+    uint32_t rightWidth = 0;
+    uint32_t rightHeight = 0;
 
     explicit operator bool() const
     {

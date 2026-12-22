@@ -1,4 +1,5 @@
 #include "runtime/gs/gs_cpu_backend.h"
+#include <cstdlib> // [tmp] A12c getenv
 #include "ThreadNaming.h"
 #include "runtime/gs/ps2_gs_common.h"
 #include "runtime/gs/ps2_gs_psmct16.h"
@@ -4128,12 +4129,13 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
                                        bool useLocalMemoryLayout,
                                        bool frameBaseIsPages,
                                        uint32_t sourceOriginX,
-                                       uint32_t sourceOriginY) const
+                                       uint32_t sourceOriginY,
+                                       uint32_t outStride) const
 {
     if (!m_vram || m_vramSize == 0u)
         return false;
 
-    outPixels.assign(kHostFrameWidth * kHostFrameHeight * 4u, 0u);
+    outPixels.assign((size_t)outStride * height * 4u, 0u);
     const uint32_t baseBytes = frameBaseIsPages ? frame.fbp * 8192u : frame.fbp * 256u;
     const uint32_t basePtr = frameBaseIsPages ? GSInternal::framePageBaseToBlock(frame.fbp) : frame.fbp;
     const uint32_t fbw = frame.fbw ? frame.fbw : kHostFrameWidth / 64u;
@@ -4142,7 +4144,7 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
 
     for (uint32_t y = 0; y < height; ++y)
     {
-        uint8_t *dst = outPixels.data() + y * kHostFrameWidth * 4u;
+        uint8_t *dst = outPixels.data() + (size_t)y * outStride * 4u;
         for (uint32_t x = 0; x < width; ++x)
         {
             const uint32_t sx = sourceOriginX + x;
@@ -4347,6 +4349,48 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
             normalizePresentationAlpha(result.pixels, result.width, result.height);
             result.displayFbp = displayFrame1.fbp;
             result.sourceFbp = selected1.fbp;
+            // [tmp] round-2 item 7 A12b: probe the DRAW-context frame (the scene FBP,
+            // e.g. fbp=0 fbw=20 = 1280 wide), not the display page: PARKING says the
+            // display reads a 640-wide DISPFB2 copy, so columns [640,1280) of the page
+            // are outside it. Base-units bug fixed too: pages=true like copySource.
+            {
+                const GSFrameReg &scene =
+                    request.contextFrames[0].fbw != 0u ? request.contextFrames[0] : selected1;
+                static bool a12bLogged = false;
+                if (!a12bLogged)
+                {
+                    a12bLogged = true;
+                    std::cerr << "[tmp] A12b disp fbp=" << displayFrame1.fbp << " fbw=" << displayFrame1.fbw
+                              << " psm=" << (int)displayFrame1.psm
+                              << " sel fbp=" << selected1.fbp << " fbw=" << selected1.fbw
+                              << " psm=" << (int)selected1.psm
+                              << " ctx0 fbp=" << request.contextFrames[0].fbp
+                              << " fbw=" << request.contextFrames[0].fbw
+                              << " psm=" << (int)request.contextFrames[0].psm
+                              << " wh=" << width1 << "x" << height1 << std::endl;
+                }
+                // [tmp] A12c: window origin via env so one build can dump either half.
+                static uint32_t a12x = 640u;
+                static bool a12xInit = false;
+                if (!a12xInit)
+                {
+                    a12xInit = true;
+                    if (const char *e = std::getenv("HALOGEN_A12X")) a12x = static_cast<uint32_t>(std::atoi(e));
+                    std::cerr << "[tmp] A12c probe originX=" << a12x << std::endl;
+                }
+                // [tmp] item 5a: HALOGEN_A12FULL=1 dumps the whole 1280x448 scene
+                // buffer as frame_N_S.ppm instead of the 640-wide window.
+                static uint32_t a12full = std::getenv("HALOGEN_A12FULL") ? 1280u : 0u;
+                if (CopyFrameToHostRgba(scene, a12full ? a12full : kHostFrameWidth,
+                                        result.height, result.rightPixels, false, true,
+                                        true, a12full ? 0u : a12x, 0u,
+                                        a12full ? a12full : kHostFrameWidth) &&
+                    !result.rightPixels.empty())
+                {
+                    result.rightWidth = a12full ? a12full : kHostFrameWidth;
+                    result.rightHeight = result.height;
+                }
+            }
             return result;
         }
     }
@@ -4361,5 +4405,28 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
     normalizePresentationAlpha(result.pixels, result.width, result.height);
     result.displayFbp = displayFrame.fbp;
     result.sourceFbp = selected.fbp;
+    // [tmp] round-2 item 7 A12b: draw-context scene frame probe (see CRT branch).
+    {
+        const GSFrameReg &scene =
+            request.contextFrames[0].fbw != 0u ? request.contextFrames[0] : selected;
+        static uint32_t a12x2 = 640u;
+        static bool a12x2Init = false;
+        if (!a12x2Init)
+        {
+            a12x2Init = true;
+            if (const char *e = std::getenv("HALOGEN_A12X")) a12x2 = static_cast<uint32_t>(std::atoi(e));
+        }
+        // [tmp] item 5a: same full-width option on the non-CRT branch.
+        static uint32_t a12full2 = std::getenv("HALOGEN_A12FULL") ? 1280u : 0u;
+        if (CopyFrameToHostRgba(scene, a12full2 ? a12full2 : kHostFrameWidth,
+                                result.height, result.rightPixels, false, true,
+                                true, a12full2 ? 0u : a12x2, 0u,
+                                a12full2 ? a12full2 : kHostFrameWidth) &&
+            !result.rightPixels.empty())
+        {
+            result.rightWidth = a12full2 ? a12full2 : kHostFrameWidth;
+            result.rightHeight = result.height;
+        }
+    }
     return result;
 }

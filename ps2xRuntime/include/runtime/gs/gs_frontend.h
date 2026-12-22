@@ -140,6 +140,10 @@ public:
                                           uint32_t *outDisplayFbp = nullptr,
                                           uint32_t *outSourceFbp = nullptr,
                                           bool *outUsedPreferred = nullptr) const;
+    // [tmp] round-2 item 7 A12 (2026-12-22): latched FBP columns [640,1280).
+    bool copyLatchedHostPresentationRightFrame(std::vector<uint8_t> &outPixels,
+                                               uint32_t &outWidth,
+                                               uint32_t &outHeight) const;
     bool clearFramebufferContext(uint32_t contextIndex, uint32_t rgba);
     bool clearActiveFramebuffer(uint32_t rgba);
     uint64_t nativeImageUploadCount() const { return m_nativeImageUploadCount; }
@@ -233,6 +237,9 @@ private:
     uint32_t m_hostPresentationDisplayFbp = 0;
     uint32_t m_hostPresentationSourceFbp = 0;
     bool m_hostPresentationUsedPreferred = false;
+    std::vector<uint8_t> m_hostPresentationRight; // [tmp] item 7 A12
+    uint32_t m_hostPresentationRightWidth = 0;   // [tmp] item 7 A12
+    uint32_t m_hostPresentationRightHeight = 0;  // [tmp] item 7 A12
     bool m_hasHostPresentationFrame = false;
     uint64_t m_nativeImageUploadCount = 0;
     uint64_t m_nativePackedGIFPacketCount = 0;

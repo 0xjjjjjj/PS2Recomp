@@ -575,6 +575,8 @@ void GS::latchHostPresentationFrame()
         {
             std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
             m_hostPresentationFrame.clear();
+            m_hostPresentationRight.clear(); // [tmp] item 7 A12
+            m_hostPresentationRightWidth = m_hostPresentationRightHeight = 0u;
             m_hasHostPresentationFrame = false;
             m_hostPresentationWidth = m_hostPresentationHeight = 0u;
             return;
@@ -602,6 +604,9 @@ void GS::latchHostPresentationFrame()
     {
         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
         m_hostPresentationFrame = std::move(frame.pixels);
+        m_hostPresentationRight = std::move(frame.rightPixels); // [tmp] item 7 A12
+        m_hostPresentationRightWidth = frame.rightWidth;        // [tmp] item 7 A12
+        m_hostPresentationRightHeight = frame.rightHeight;      // [tmp] item 7 A12
         m_hostPresentationWidth = width;
         m_hostPresentationHeight = height;
         m_hostPresentationDisplayFbp = displayFbp;
@@ -680,6 +685,25 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
     return true;
 }
 
+// [tmp] round-2 item 7 A12 (2026-12-22): latched FBP columns [640,1280) probe.
+bool GS::copyLatchedHostPresentationRightFrame(std::vector<uint8_t> &outPixels,
+                                               uint32_t &outWidth,
+                                               uint32_t &outHeight) const
+{
+    std::lock_guard<std::mutex> lock(m_presentationMutex);
+    if (m_hostPresentationRight.empty())
+    {
+        outPixels.clear();
+        outWidth = 0u;
+        outHeight = 0u;
+        return false;
+    }
+    outPixels = m_hostPresentationRight;
+    outWidth = m_hostPresentationRightWidth;
+    outHeight = m_hostPresentationRightHeight;
+    return true;
+}
+
 // [tmp] round-2 item 00 (2026-12-21): provenance of the GIF packet in flight.
 // Set by VIF1 MSCAL to the VU1 microprogram startPC that is executing, and
 // cleared to 0xFFFFFFFF by submitGifPacket for every non-Path1 (DMA) send, so
@@ -730,7 +754,9 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     // Record layout (little-endian, no alignment): lo u64, hi u64, frame u32,
     // ofx u32, ofy u32, payloadBytes u32, then ctxt u8, primType u8, fbw u8,
     // texPsm u8, texTbw u8, texCsa u8, pad u16, fbp u32, tbp0 u32, cbp u32,
-    // scissor x0/y0/x1/y1 u16 x4 (60-byte header), then the payload.
+    // scissor x0/y0/x1/y1 u16 x4, then [tmp item 8 A2] tex1 u64, clamp u64,
+    // test u64, alpha u64 (92-byte header since 2026-12-22; bins written before
+    // that have the 60-byte header), then the payload.
     struct I6Pkt
     {
         uint32_t frame;
@@ -745,6 +771,12 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
         uint32_t cbp;      // tex0.cbp
         uint16_t sx0, sy0, sx1, sy1;  // scissor
         uint32_t ofx, ofy;             // xyoffset
+        // [tmp] round-2 item 8 A2: the live TEX1/CLAMP/TEST/ALPHA of the
+        // context this tag draws in (CPSM decides CT16 vs CT32 CLUT decoding).
+        uint64_t tex1;
+        uint64_t clamp;
+        uint64_t test;
+        uint64_t alpha;
         uint64_t lo;
         uint64_t hi;
         std::vector<uint8_t> payload;
@@ -822,6 +854,12 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
         fwrite(&p.tbp0, 4, 1, f);
         fwrite(&p.cbp, 4, 1, f);
         fwrite(sc, 2, 4, f);
+        // [tmp] round-2 item 8 A2: tex1/clamp/test/alpha live state (32 bytes;
+        // record header is now 92 bytes, payload starts at off+92).
+        fwrite(&p.tex1, 8, 1, f);
+        fwrite(&p.clamp, 8, 1, f);
+        fwrite(&p.test, 8, 1, f);
+        fwrite(&p.alpha, 8, 1, f);
         fwrite(p.payload.data(), 1, n, f);
     };
     auto i6CaptureTag = [&](uint64_t tagLo, uint64_t tagHi,
@@ -879,6 +917,10 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
         pkt.texCsa = c.tex0.csa;
         pkt.ofx = c.xyoffset.ofx;
         pkt.ofy = c.xyoffset.ofy;
+        pkt.tex1 = c.tex1;
+        pkt.clamp = c.clamp;
+        pkt.test = c.test;
+        pkt.alpha = c.alpha;
         pkt.lo = tagLo;
         pkt.hi = tagHi;
         pkt.payload.assign(pl, pl + payloadBytes);
