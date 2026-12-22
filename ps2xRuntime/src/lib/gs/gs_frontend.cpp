@@ -701,26 +701,43 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     if (!data || sizeBytes < 16 || !m_backend)
         return;
-    gsNativeRasterObserve(data, sizeBytes, g_vifLogFrame,
-                          m_ctx[0].xyoffset.ofx, m_ctx[0].xyoffset.ofy);
+    // [tmp] round-2 item 4: the whole-transfer observe call moved into the
+    // packed-GIF loop below so each geometry tag arrives with the LIVE context
+    // offset its PRIM selected (per-packet ctx), not m_ctx[0] at visit time.
 
     if (tryProcessNativeImageUploadPacket(data, sizeBytes))
         return;
 
-    // [tmp] round-2 item 1 (2026-12-21): signature-triggered capture. The
-    // walkway signature is >=1 vertex of a packed geometry packet at raw
-    // x in [39000,45000], y in [34000,35500] (item 4's verified zone, f5001).
-    // i5b showed the snapshot frames f5200-5800 contain no such vertex, so an
-    // in-memory ring of the last 3 frames is kept; on the first trigger the
-    // ring frames [F-2,F] plus live packets up to F+2 are written to
-    // /tmp/i6_gifpackets.bin (re-arm allowed after 20 frames, global cap
-    // 4000 pkts / 192 MiB). Every signature hit is logged to stderr even when
-    // not dumped, so a run without a dump still says where the zone lives.
+    // [tmp] round-2 item 0 (2026-12-21): per-packet draw context. Round-2
+    // item 1's visit-time pass stamped every packet with m_ctx[0]'s XYOFFSET
+    // before the transfer was processed; draw lists whose PRIM/XYOFFSET are
+    // set inside the same transfer, or that run under context 1 (item 3:
+    // ctx=1, xy=(22528,29448), scissor y(42,373)), got the wrong offset.
+    // Capture now runs from the main packed-GIF loop with the live state of
+    // the context this tag's PRIM selected; each record carries that
+    // context's FRAME/XYOFFSET/SCISSOR/TEX0.
+    // Arming unchanged from item 1: walkway signature (raw x in [39000,45000],
+    // y in [34000,35500]) triggers a dump of ring frames [F-2,F] plus live
+    // packets to /tmp/i0_gifpackets.bin (re-arm after 20 frames, cap
+    // 60000 pkts / 384 MiB).
+    // Record layout (little-endian, no alignment): lo u64, hi u64, frame u32,
+    // ofx u32, ofy u32, payloadBytes u32, then ctxt u8, primType u8, fbw u8,
+    // texPsm u8, texTbw u8, texCsa u8, pad u16, fbp u32, tbp0 u32, cbp u32,
+    // scissor x0/y0/x1/y1 u16 x4 (60-byte header), then the payload.
     struct I6Pkt
     {
         uint32_t frame;
-        uint32_t ofx;
-        uint32_t ofy;
+        uint8_t ctxt;      // m_prim.ctxt when this tag is consumed
+        uint8_t primType;  // m_prim.type
+        uint8_t fbw;       // frame.fbw of the selected context
+        uint8_t texPsm;    // tex0.psm
+        uint8_t texTbw;    // tex0.tbw
+        uint8_t texCsa;    // tex0.csa
+        uint32_t fbp;      // frame.fbp
+        uint32_t tbp0;     // tex0.tbp0
+        uint32_t cbp;      // tex0.cbp
+        uint16_t sx0, sy0, sx1, sy1;  // scissor
+        uint32_t ofx, ofy;             // xyoffset
         uint64_t lo;
         uint64_t hi;
         std::vector<uint8_t> payload;
@@ -757,125 +774,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
                   << " c1fbw=" << m_ctx[1].frame.fbw << std::endl;
     }
     bool i6SigSeen = false;
-    const bool i6Packed = visitPackedGifPacket(
-        data, sizeBytes, [&](const PackedGifPacketTag &tag)
-        {
-            bool geom = false;
-            for (uint32_t r = 0; r < tag.nreg; ++r)
-                if (tag.regs[r] == 0x4u || tag.regs[r] == 0x5u)
-                    geom = true;
-            if (!geom || tag.nloop == 0u)
-                return true;
-            const uint32_t payloadBytes = tag.nloop * tag.nreg * 16u;
-            if ((uint64_t)tag.payloadOffset + payloadBytes > sizeBytes)
-                return true;
-            // signature scan: XYZF2/XYZ2 slot, x/y are the low/high 16 bits
-            // of the slot's first 8 bytes (same layout as i5_captures.py).
-            bool sig = false;
-            const uint8_t *pl = data + tag.payloadOffset;
-            for (uint32_t i = 0; i < tag.nloop && !sig; ++i)
-                for (uint32_t r = 0; r < tag.nreg; ++r)
-                {
-                    if (tag.regs[r] != 0x4u && tag.regs[r] != 0x5u)
-                        continue;
-                    const size_t off = (size_t)(i * tag.nreg + r) * 16u;
-                    uint64_t l;
-                    std::memcpy(&l, pl + off, 8);
-                    const uint32_t x = (uint32_t)(l & 0xFFFFu);
-                    const uint32_t y = (uint32_t)((l >> 32) & 0xFFFFu);
-                    if (x >= 39000u && x <= 45000u &&
-                        y >= 34000u && y <= 35500u)
-                    {
-                        sig = true;
-                        break;
-                    }
-                }
-            i6SigSeen = sig;
-            if (sig && i6SigLog < 400)
-            {
-                ++i6SigLog;
-                std::cerr << "[tmp] GSCAPSIG f=" << i6Cur
-                          << " lo=0x" << std::hex << tag.lo << " hi=0x" << tag.hi
-                          << std::dec << " nloop=" << tag.nloop
-                          << " xy=(" << m_ctx[0].xyoffset.ofx << ","
-                          << m_ctx[0].xyoffset.ofy << ")"
-                          << " dumping=" << i6Dumping << std::endl;
-            }
-            I6Pkt pkt;
-            pkt.frame = (uint32_t)i6Cur;
-            pkt.ofx = (uint32_t)m_ctx[0].xyoffset.ofx;
-            pkt.ofy = (uint32_t)m_ctx[0].xyoffset.ofy;
-            pkt.lo = tag.lo;
-            pkt.hi = tag.hi;
-            pkt.payload.assign(pl, pl + payloadBytes);
-            i6Ring.push_back(pkt);  // copy: the dump branch below re-reads payload
-            while (!i6Ring.empty() && i6Ring.front().frame < i6Cur - 2)
-                i6Ring.pop_front();
-            if (i6Dumping)
-            {
-                if (i6Cur > i6DumpUntil)
-                {
-                    if (i6File)
-                        fflush(i6File);   // timeout-kill must not lose the tail
-                    i6Dumping = 0;
-                    std::cerr << "[tmp] GSCAPDONE pkts=" << i6CapPkts
-                              << " bytes=" << i6CapBytes << std::endl;
-                }
-                else if (i6CapPkts < 12000u &&
-                         i6CapBytes < (384ull << 20))
-                {
-                    if (i6File != nullptr)
-                    {
-                        fwrite(&pkt.lo, 8, 1, i6File);
-                        fwrite(&pkt.hi, 8, 1, i6File);
-                        fwrite(&pkt.frame, 4, 1, i6File);
-                        fwrite(&pkt.ofx, 4, 1, i6File);
-                        fwrite(&pkt.ofy, 4, 1, i6File);
-                        fwrite(&payloadBytes, 4, 1, i6File);
-                        fwrite(pkt.payload.data(), 1, payloadBytes, i6File);
-                        ++i6CapPkts;
-                        i6CapBytes += payloadBytes;
-                    }
-                }
-            }
-            else if (sig && i6Cur >= 4900 && i6Cur - i6LastTrig > 20)
-            {
-                i6LastTrig = i6Cur;
-                i6Dumping = 1;
-                i6DumpUntil = i6Cur + 2;
-                if (i6File == nullptr)
-                    i6File = fopen("/tmp/i6_gifpackets.bin", "wb");  // once, kept open
-                int flushed = 0;
-                for (const I6Pkt &rp : i6Ring)
-                {
-                    if (rp.frame < (uint32_t)(i6Cur - 2))
-                        continue;
-                    if (i6CapPkts >= 12000u ||
-                        i6CapBytes >= (384ull << 20))
-                        break;
-                    if (i6File == nullptr)
-                        break;
-                    fwrite(&rp.lo, 8, 1, i6File);
-                    fwrite(&rp.hi, 8, 1, i6File);
-                    fwrite(&rp.frame, 4, 1, i6File);
-                    fwrite(&rp.ofx, 4, 1, i6File);
-                    fwrite(&rp.ofy, 4, 1, i6File);
-                    const uint32_t n = (uint32_t)rp.payload.size();
-                    fwrite(&n, 4, 1, i6File);
-                    fwrite(rp.payload.data(), 1, n, i6File);
-                    ++i6CapPkts;
-                    i6CapBytes += n;
-                    ++flushed;
-                }
-                std::cerr << "[tmp] GSCAPTRIG f=" << i6Cur
-                          << " flushed=" << flushed
-                          << " until=" << i6DumpUntil << std::endl;
-                if (i6File)
-                    fflush(i6File);
-            }
-            return true;
-        });
-    if (!i6Packed)
+    if (!validatePackedGifPacket(data, sizeBytes))
     {
         // [tmp] round-2 item 1: non-packed transfers matter here because the
         // scene->display copy pass may arrive as one; count + first few sizes.
@@ -889,21 +788,144 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
                       << " size=" << sizeBytes << std::endl;
         }
     }
-    (void)i6Packed;
-    // [tmp] after the packet is processed, m_prim.ctxt holds the context its
-    // draw list set; log that context's FRAME/XYOFFSET/SCISSOR for signature
-    // packets so the walkway's own drawing context is known.
-    if (i6SigSeen)
+    // [tmp] round-2 item 0 (2026-12-21): per-packet capture, called from the
+    // packed branch of the main loop below with live register state: m_prim
+    // has this tag's PRIM applied and every earlier packet of this transfer
+    // processed, so PRIM.CTXT/XYOFFSET/FRAME/SCISSOR/TEX0 are the ones the
+    // backend uses for these qwords.
+    auto i6WritePkt = [](FILE *f, const I6Pkt &p)
     {
-        const GSContext &c6 = m_ctx[m_prim.ctxt ? 1 : 0];
-        std::cerr << "[tmp] GSCAPCTX f=" << i6Cur
-                  << " ctx=" << (m_prim.ctxt ? 1 : 0)
-                  << " fbp=" << c6.frame.fbp << " fbw=" << c6.frame.fbw
-                  << " xy=(" << c6.xyoffset.ofx << "," << c6.xyoffset.ofy << ")"
-                  << " sc=(" << c6.scissor.x0 << "," << c6.scissor.x1 << ","
-                  << c6.scissor.y0 << "," << c6.scissor.y1 << ")" << std::endl;
-    }
-
+        const uint32_t frame = p.frame;
+        const uint32_t ofx = p.ofx;
+        const uint32_t ofy = p.ofy;
+        const uint32_t n = static_cast<uint32_t>(p.payload.size());
+        const uint8_t b6[6] = {p.ctxt, p.primType, p.fbw, p.texPsm,
+                               p.texTbw, p.texCsa};
+        const uint16_t pad0 = 0;
+        const uint16_t sc[4] = {p.sx0, p.sy0, p.sx1, p.sy1};
+        fwrite(&p.lo, 8, 1, f);
+        fwrite(&p.hi, 8, 1, f);
+        fwrite(&frame, 4, 1, f);
+        fwrite(&ofx, 4, 1, f);
+        fwrite(&ofy, 4, 1, f);
+        fwrite(&n, 4, 1, f);
+        fwrite(b6, 1, 6, f);
+        fwrite(&pad0, 2, 1, f);
+        fwrite(&p.fbp, 4, 1, f);
+        fwrite(&p.tbp0, 4, 1, f);
+        fwrite(&p.cbp, 4, 1, f);
+        fwrite(sc, 2, 4, f);
+        fwrite(p.payload.data(), 1, n, f);
+    };
+    auto i6CaptureTag = [&](uint64_t tagLo, uint64_t tagHi,
+                            const uint8_t *regs16, uint32_t nloop,
+                            uint32_t nreg, const uint8_t *pl)
+    {
+        // signature scan: XYZF2/XYZ2 slot, x/y are the low/high 16 bits
+        // of the slot's first 8 bytes (same layout as i5_captures.py).
+        bool sig = false;
+        for (uint32_t i = 0; i < nloop && !sig; ++i)
+            for (uint32_t r = 0; r < nreg; ++r)
+            {
+                if (regs16[r] != 0x4u && regs16[r] != 0x5u)
+                    continue;
+                const size_t off = (size_t)(i * nreg + r) * 16u;
+                uint64_t l;
+                std::memcpy(&l, pl + off, 8);
+                const uint32_t x = static_cast<uint32_t>(l & 0xFFFFu);
+                const uint32_t y = static_cast<uint32_t>((l >> 32) & 0xFFFFu);
+                if (x >= 39000u && x <= 45000u && y >= 34000u && y <= 35500u)
+                {
+                    sig = true;
+                    break;
+                }
+            }
+        i6SigSeen = sig;
+        const uint32_t payloadBytes = nloop * nreg * 16u;
+        if (sig && i6SigLog < 400)
+        {
+            ++i6SigLog;
+            const GSContext &cs = m_ctx[m_prim.ctxt ? 1 : 0];
+            std::cerr << "[tmp] GSCAPSIG f=" << i6Cur
+                      << " lo=0x" << std::hex << tagLo << " hi=0x" << tagHi
+                      << std::dec << " nloop=" << nloop
+                      << " ctx=" << (m_prim.ctxt ? 1 : 0)
+                      << " xy=(" << cs.xyoffset.ofx << "," << cs.xyoffset.ofy
+                      << ")"
+                      << " dumping=" << i6Dumping << std::endl;
+        }
+        I6Pkt pkt;
+        const GSContext &c = m_ctx[m_prim.ctxt ? 1 : 0];
+        pkt.frame = static_cast<uint32_t>(i6Cur);
+        pkt.ctxt = static_cast<uint8_t>(m_prim.ctxt ? 1 : 0);
+        pkt.primType = static_cast<uint8_t>(m_prim.type);
+        pkt.fbp = c.frame.fbp;
+        pkt.fbw = static_cast<uint8_t>(c.frame.fbw);
+        pkt.sx0 = c.scissor.x0;
+        pkt.sy0 = c.scissor.y0;
+        pkt.sx1 = c.scissor.x1;
+        pkt.sy1 = c.scissor.y1;
+        pkt.tbp0 = c.tex0.tbp0;
+        pkt.cbp = c.tex0.cbp;
+        pkt.texPsm = c.tex0.psm;
+        pkt.texTbw = c.tex0.tbw;
+        pkt.texCsa = c.tex0.csa;
+        pkt.ofx = c.xyoffset.ofx;
+        pkt.ofy = c.xyoffset.ofy;
+        pkt.lo = tagLo;
+        pkt.hi = tagHi;
+        pkt.payload.assign(pl, pl + payloadBytes);
+        i6Ring.push_back(pkt);  // copy: the dump branch re-reads payload
+        while (!i6Ring.empty() && i6Ring.front().frame < i6Cur - 2)
+            i6Ring.pop_front();
+        if (i6Dumping)
+        {
+            if (i6Cur > i6DumpUntil)
+            {
+                if (i6File)
+                    fflush(i6File);   // timeout-kill must not lose the tail
+                i6Dumping = 0;
+                std::cerr << "[tmp] GSCAPDONE pkts=" << i6CapPkts
+                          << " bytes=" << i6CapBytes << std::endl;
+            }
+            else if (i6CapPkts < 60000u && i6CapBytes < (384ull << 20))
+            {
+                if (i6File != nullptr)
+                {
+                    i6WritePkt(i6File, pkt);
+                    ++i6CapPkts;
+                    i6CapBytes += payloadBytes;
+                }
+            }
+        }
+        else if (sig && i6Cur >= 4900 && i6Cur - i6LastTrig > 20)
+        {
+            i6LastTrig = i6Cur;
+            i6Dumping = 1;
+            i6DumpUntil = i6Cur + 2;
+            if (i6File == nullptr)
+                i6File = fopen("/tmp/i0_gifpackets.bin", "wb");  // once, kept open
+            int flushed = 0;
+            for (const I6Pkt &rp : i6Ring)
+            {
+                if (rp.frame < (uint32_t)(i6Cur - 2))
+                    continue;
+                if (i6CapPkts >= 60000u || i6CapBytes >= (384ull << 20))
+                    break;
+                if (i6File == nullptr)
+                    break;
+                i6WritePkt(i6File, rp);
+                ++i6CapPkts;
+                i6CapBytes += static_cast<uint64_t>(rp.payload.size());
+                ++flushed;
+            }
+            std::cerr << "[tmp] GSCAPTRIG f=" << i6Cur
+                      << " flushed=" << flushed
+                      << " until=" << i6DumpUntil << std::endl;
+            if (i6File)
+                fflush(i6File);
+        }
+    };
     PS2_IF_AGRESSIVE_LOGS({
         const uint32_t packetIndex = s_debugGifPacketCount.fetch_add(1, std::memory_order_relaxed);
         if (packetIndex < 48u)
@@ -954,6 +976,27 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 
         if (flg == GIF_FMT_PACKED)
         {
+            // [tmp] round-2 item 0: capture this packet with the live state of
+            // the context its PRIM selected (see the I6Pkt block above).
+            bool i6Geom = false;
+            for (uint32_t r = 0; r < nreg; ++r)
+                if (regs[r] == 0x4 || regs[r] == 0x5 || regs[r] == 0xC || regs[r] == 0xD)
+                {
+                    i6Geom = true;
+                    break;
+                }
+            const uint32_t i6Payload = nloop * nreg * 16u;
+            if (i6Geom && nloop > 0 && i6Payload <= sizeBytes - offset)
+            {
+                i6CaptureTag(tagLo, tagHi, regs, nloop, nreg, data + offset);
+                // [tmp] round-2 item 4: observe-only feed for halogen's native
+                // rasteriser, stamped with the live context offset this tag
+                // draws in. One synthetic single-tag stream per call.
+                const GSContext &obsCtx = m_ctx[m_prim.ctxt ? 1 : 0];
+                gsNativeRasterObserve(data + offset - 16, 16 + i6Payload,
+                                      g_vifLogFrame, obsCtx.xyoffset.ofx,
+                                      obsCtx.xyoffset.ofy);
+            }
             for (uint32_t loop = 0; loop < nloop; ++loop)
             {
                 for (uint32_t r = 0; r < nreg; ++r)
@@ -992,6 +1035,20 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
             offset += imageBytes;
         }
     }
+    // [tmp] after the packet is processed, m_prim.ctxt holds the context its
+    // draw list set; log that context's FRAME/XYOFFSET/SCISSOR for signature
+    // packets so the walkway's own drawing context is known.
+    if (i6SigSeen)
+    {
+        const GSContext &c6 = m_ctx[m_prim.ctxt ? 1 : 0];
+        std::cerr << "[tmp] GSCAPCTX f=" << i6Cur
+                  << " ctx=" << (m_prim.ctxt ? 1 : 0)
+                  << " fbp=" << c6.frame.fbp << " fbw=" << c6.frame.fbw
+                  << " xy=(" << c6.xyoffset.ofx << "," << c6.xyoffset.ofy << ")"
+                  << " sc=(" << c6.scissor.x0 << "," << c6.scissor.x1 << ","
+                  << c6.scissor.y0 << "," << c6.scissor.y1 << ")" << std::endl;
+    }
+
 }
 
 bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
