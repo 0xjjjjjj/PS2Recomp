@@ -163,19 +163,40 @@ inline int &depth()
 }
 // Tracing every generated function with a flush per line took ~90% of the EE thread,
 // so the trace is opt-in: set PS2X_TRACE_CALLS=1 to write ps2_log.txt.
+// [tmp] r3z42: also trace while halogen reports the current frame inside the
+// char-load window (gate below), to bracket the single writer of the skin record array.
+inline int &trace_current_frame()
+{
+    static int f = 0;
+    return f;
+}
+inline void set_trace_current_frame(int f)
+{
+    trace_current_frame() = f;
+}
 inline bool trace_calls_enabled()
 {
-    static const bool enabled = []()
+    static const bool envEnabled = []()
     {
         const char *value = std::getenv("PS2X_TRACE_CALLS");
         return value != nullptr && value[0] != '\0' && value[0] != '0';
     }();
-    return enabled;
+    if (envEnabled)
+        return true;
+    const int f = trace_current_frame();
+    // [tmp] r3z44: char-load window plus the scoring window (f5000-5012, with a
+    // small margin in case the render-frame and VIF frame counters drift).
+    return (f >= 4550 && f <= 4700) || (f >= 4990 && f <= 5015);
 }
 inline void log_entry(const char *name)
 {
     if (!trace_calls_enabled())
         return;
+    // [tmp] r3z44: stamp the scoring-window frames so trace lines can be told
+    // apart from the load-window ones in the same file.
+    const int sf = trace_current_frame();
+    if (sf >= 4990 && sf <= 5015)
+        log_stream() << "[f=" << sf << "] ";
     for (int i = 0; i < depth(); ++i)
         log_stream() << '\t';
     log_stream() << ">> " << name << " enter\n";

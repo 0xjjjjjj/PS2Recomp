@@ -418,6 +418,7 @@ public:
     uint8_t *m_vu0Data = nullptr;
     uint8_t *m_vu1Code = nullptr;
     uint8_t *m_vu1Data = nullptr;
+    bool m_vu1DataAliased = false; // [tmp] r3z8: HALOGEN_VUALIAS=1 unifies VU1 code+data like hardware's single 16KB micro memory
     bool m_path3Masked = false;
     uint32_t m_vif1PendingPath2ImageQwc = 0u;
     bool m_vif1PendingPath2DirectHl = false;
@@ -429,6 +430,7 @@ public:
         uint32_t srcAddr = 0;
         uint32_t qwc = 0;
         std::vector<uint8_t> chainData;
+        uint64_t r3z5Seq = 0; // [tmp] r3z5b: drain sequence for CHN/PROC join
     };
     std::vector<PendingTransfer> m_pendingGifTransfers;
     std::vector<PendingTransfer> m_pendingVif0Transfers;

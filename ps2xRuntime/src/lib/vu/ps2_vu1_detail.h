@@ -1,6 +1,15 @@
 #ifndef PS2_VU1_DETAIL_H
 #define PS2_VU1_DETAIL_H
 
+// [tmp] r3a item 1: LSU trace budget, armed from the VIF1 MSCAL handler.
+extern int g_tmpVuLsuTraceN;
+extern int g_tmpVuPcTraceN;
+extern int g_tmpVuWatchN;
+extern int g_tmpVuVfTraceN; // [tmp] r3z3 item 1: VF/ACC write trace budget
+extern uint32_t g_tmpVuMscalPC; // [tmp] r3g
+// [tmp] r3a item 1: defined in ps2_vu1_lower.cpp; also called from the VIF1 interpreter.
+void r3aWatch(const char *tag, uint32_t pc, uint64_t cyc, uint32_t addr, uint32_t w0);
+
 #include <cstdint>
 
 // Instruction field extraction helpers
@@ -17,7 +26,10 @@ static inline uint8_t LID(uint32_t i) { return (uint8_t)((i >> 6) & 0x1F); }
 static inline uint8_t VIT(uint32_t i) { return (uint8_t)((i >> 16) & 0xF); }
 static inline uint8_t VIS(uint32_t i) { return (uint8_t)((i >> 11) & 0xF); }
 static inline uint8_t VID(uint32_t i) { return (uint8_t)((i >> 6) & 0xF); }
-static inline int16_t IMM11(uint32_t i) { return (int16_t)(int32_t)((int32_t)(i << 21) >> 21); }
+// [fix r3z] PCSX2 _Imm11_ is a 10-bit signed immediate (sign bit 0x400); the old
+// 11-bit decode aliased LQ/SQ/ILW/ISW and branch addresses by +-0x400 vectors
+// (== 0 mod VU data size) when bit 9/10 was set - the char skinning case.
+static inline int16_t IMM11(uint32_t i) { return (i & 0x400u) ? (int16_t)((i & 0x3ffu) | 0xfc00u) : (int16_t)(i & 0x3ffu); }
 static inline int16_t IMM15(uint32_t i)
 {
     uint32_t lo11 = i & 0x7FF;

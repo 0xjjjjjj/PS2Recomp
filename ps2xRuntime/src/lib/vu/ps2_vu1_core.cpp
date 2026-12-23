@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cfenv>
+#include <iostream> // [tmp] r3a item 1
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -84,6 +85,16 @@ void VU1Interpreter::resetScheduler()
     m_flagPipeline = {};
     m_fdiv = {};
     m_efu = {};
+    { // [tmp] r3m: stores still queued when execute()/reset() wipes the pipeline
+        uint32_t r3mN = 0;
+        for (const PendingStore &store : m_storePipeline)
+            if (store.valid)
+                ++r3mN;
+        if (r3mN > 0)
+            std::cerr << "[tmp] r3m WIPE n=" << r3mN << " cyc=" << m_cycle
+                      << " mscal=0x" << std::hex << g_tmpVuMscalPC
+                      << " frame=" << std::dec << g_vifLogFrame << '\n';
+    }
     m_storePipeline = {};
     m_vfWritePipeline = {};
     m_viWritePipeline = {};
@@ -202,6 +213,36 @@ void VU1Interpreter::applyDest(float *dst, const float *result, uint8_t dest)
         dst[2] = result[2];
     if (dest & 0x1u)
         dst[3] = result[3];
+    // [tmp] r3z3 item 1: gated trace of every synchronous VF/ACC write, to
+    // identify which program writes the huge-exponent residual state that the
+    // char matrix program (0x60) inherits into VF1-4/ACC.
+    if (g_tmpVuVfTraceN > 0 && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
+    {
+        --g_tmpVuVfTraceN;
+        int vreg = -1;
+        for (int v = 0; v < 32; ++v)
+        {
+            if (dst == m_state.vf[v])
+            {
+                vreg = v;
+                break;
+            }
+        }
+        const bool isAcc = (dst == m_state.acc);
+        if (vreg >= 0 || isAcc)
+        {
+            uint32_t rw[4] = {0, 0, 0, 0};
+            for (int c = 0; c < 4; ++c)
+                std::memcpy(&rw[c], &result[c], 4);
+            char lbuf[128];
+            std::snprintf(lbuf, sizeof lbuf,
+                          "[tmp] r3z3 VFWR %s%02d dest=0x%x pc=0x%x mscal=0x%x res=%08x %08x %08x %08x",
+                          isAcc ? "acc" : "vf", isAcc ? 0 : vreg, dest,
+                          static_cast<uint32_t>(m_state.pc), g_tmpVuMscalPC,
+                          rw[0], rw[1], rw[2], rw[3]);
+            std::cerr << lbuf << '\n';
+        }
+    }
 }
 
 void VU1Interpreter::applyDestAcc(const float *result, uint8_t dest)
@@ -669,6 +710,17 @@ void VU1Interpreter::queueP(float value, uint32_t latency)
 
 void VU1Interpreter::queueStore(uint32_t address, const uint32_t words[4], uint8_t laneMask)
 {
+    // [tmp] r3u: suppression is now opt-in via HALOGEN_R3O so the default run is baseline.
+    static const bool r3oEnabled = std::getenv("HALOGEN_R3O") != nullptr;
+    if (r3oEnabled && g_tmpVuMscalPC == 0x60u && address >= 0x300u && address < 0x400u)
+    { // [tmp] r3o diagnostic: suppress program 0x60's stores into the char block,
+      // to test whether char then reads the sane matrix rows written by 0x1d0.
+        static int r3oN = 0;
+        if (++r3oN <= 3)
+            std::cerr << "[tmp] r3o SUPP cyc=" << std::dec << m_cycle << " addr=0x" << std::hex
+                      << address << " w=0x" << words[0] << std::dec << '\n';
+        return;
+    }
     for (PendingStore &store : m_storePipeline)
     {
         if (!store.valid)
@@ -811,6 +863,11 @@ void VU1Interpreter::commitReadyPipelines()
                     oldWords[component] = store.words[component];
             }
             std::memcpy(m_activeVuData + store.address, oldWords, sizeof(oldWords));
+            if (((store.address >= 0x300u && store.address < 0x400u) || store.address >= 0x3f80u)
+                && g_vifLogFrame >= 4900) // [tmp] r3n: log stores as they land, char era only
+                std::cerr << "[tmp] r3m F u" << (m_unit == Unit::VU1 ? 1 : 0) << " f=" << g_vifLogFrame
+                          << " cyc=" << m_cycle << " addr=0x" << std::hex << store.address
+                          << " w=0x" << store.words[0] << std::dec << '\n';
         }
         store = {};
     }
@@ -819,6 +876,20 @@ void VU1Interpreter::commitReadyPipelines()
     {
         if (!write.valid || write.readyCycle > m_cycle)
             continue;
+        // [tmp] r3z3 item 1: deferred upper-op VF write trace (no pc here).
+        if (g_tmpVuVfTraceN > 0 && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
+        {
+            --g_tmpVuVfTraceN;
+            uint32_t vw[4] = {0, 0, 0, 0};
+            for (uint32_t c = 0; c < 4u; ++c)
+                std::memcpy(&vw[c], &write.value[c], 4);
+            char lbuf[112];
+            std::snprintf(lbuf, sizeof lbuf,
+                          "[tmp] r3z3 VFPC vf%02d lane=0x%x mscal=0x%x cyc=%llu val=%08x %08x %08x %08x",
+                          write.reg, write.laneMask, g_tmpVuMscalPC,
+                          static_cast<unsigned long long>(m_cycle), vw[0], vw[1], vw[2], vw[3]);
+            std::cerr << lbuf << '\n';
+        }
         for (uint32_t component = 0; component < 4u; ++component)
         {
             if ((write.laneMask & laneForComponent(component)) != 0u &&
@@ -1768,6 +1839,83 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     m_state.stoppedByT = false;
     m_state.top = top;
     m_state.itop = itop;
+    { // [tmp] r3z7: one-shot dump of the live VU1 code image at the first 0x60
+      // mscal after frame 5000, to settle whether the runtime microcode matches
+      // the ELF blobs (VIDMARaster/Billboard) or was corrupted/patched.
+        static bool r3z7Done = false;
+        if (!r3z7Done && g_vifLogFrame >= 5000 && (startPC & microAddressMask()) == 0x60u)
+        {
+            r3z7Done = true;
+            if (FILE *f = std::fopen("/tmp/vu1_code_live_5100.bin", "wb"))
+            {
+                std::fwrite(vuCode, 1, codeSize, f);
+                std::fclose(f);
+                RUNTIME_ERROR("[tmp] r3z7 dumped " << codeSize << " bytes of VU1 code at mscal=0x60 f="
+                                                   << g_vifLogFrame);
+            }
+        }
+    }
+    const char *r3v = std::getenv("HALOGEN_R3V");
+    if (r3v && (startPC & microAddressMask()) == 0x210u)
+    { // [tmp] r3v diagnostic: no writer in any run ever puts affine row-3
+      // [0,0,0,1] into the row-3 quads (0x30 mod 0x40, low 1KB) that char's
+      // skinning loop reads; write them here so the mechanism test isolates
+      // bad row-3 data from everything else. r3v=2 writes a full identity
+      // matrix into all 16 slots (A23): separates bad rows 0-2 from row-3 alone.
+        const uint32_t one = 0x3f800000u;
+        for (uint32_t a = 0u; a + 64u <= 0x400u; a += 0x40u)
+        {
+            if (r3v[0] == '2')
+            {
+                const uint32_t id[16] = {one, 0u, 0u, 0u,
+                                         0u, one, 0u, 0u,
+                                         0u, 0u, one, 0u,
+                                         0u, 0u, 0u, one};
+                std::memcpy(vuData + a, id, sizeof(id));
+            }
+            else
+            {
+                const uint32_t row[4] = {0u, 0u, 0u, one};
+                std::memcpy(vuData + a + 0x30u, row, sizeof(row));
+            }
+        }
+    }
+    if (r3v && (startPC & microAddressMask()) == 0x60u)
+    { // [tmp] r3v=3/4/5: program 0x60's MADD chain multiplies the sane uploaded
+      // rows by residual register state and stores garbage back; reset residuals
+      // at program start to identify which registers carry the huge exponents.
+      const float one = 1.0f, zero = 0.0f;
+      if (r3v[0] == '5')
+      {
+          for (int reg = 1; reg <= 4; ++reg)
+              for (int l = 0; l < 4; ++l) m_state.vf[reg][l] = zero;
+          for (int l = 0; l < 4; ++l) m_state.acc[l] = zero;
+      }
+      else if (r3v[0] == '3' || r3v[0] == '4')
+      {
+          for (int reg = 1; reg <= 2; ++reg)
+          {
+              if (r3v[0] == '3')
+              {
+                  m_state.vf[reg][0] = zero; m_state.vf[reg][1] = zero;
+                  m_state.vf[reg][2] = zero; m_state.vf[reg][3] = one;
+              }
+              else
+              {
+                  for (int l = 0; l < 4; ++l) m_state.vf[reg][l] = one;
+              }
+          }
+          if (r3v[0] == '3')
+          {
+              m_state.acc[0] = zero; m_state.acc[1] = zero;
+              m_state.acc[2] = zero; m_state.acc[3] = one;
+          }
+          else
+          {
+              for (int l = 0; l < 4; ++l) m_state.acc[l] = zero;
+          }
+      }
+    }
     m_state.branchPending = false;
     m_state.branchTarget = 0;
     m_state.branchDelay = 0;
@@ -1810,6 +1958,23 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
             break;
 
         const DecodedInstructionPair decoded = getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc);
+        if (g_tmpVuPcTraceN > 0) // [tmp] r3a item 1: instruction-path trace
+        {
+            --g_tmpVuPcTraceN;
+            // [tmp] r3z4 item 1: include the pair's two instruction words so an
+            // offline pass can decode every executed step against the op tables.
+            uint32_t pw0 = 0, pw1 = 0;
+            if (vuCode && m_state.pc + 8u <= codeSize)
+            {
+                std::memcpy(&pw0, vuCode + m_state.pc, 4);
+                std::memcpy(&pw1, vuCode + m_state.pc + 4, 4);
+            }
+            char lbuf[96];
+            std::snprintf(lbuf, sizeof lbuf, "[tmp] r3a PC pc=0x%x cyc=%llu w=0x%08x 0x%08x",
+                          static_cast<uint32_t>(m_state.pc),
+                          static_cast<unsigned long long>(m_cycle), pw0, pw1);
+            std::cerr << lbuf << '\n';
+        }
         if (decoded.upperUsage.reserved || decoded.lowerUsage.reserved)
         {
             { // [tmp] Task 1: dump the raw 128-bit pair being decoded, so a
@@ -2012,6 +2177,12 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
             break;
     }
 
+    if (!programEnded && m_cycle >= budgetEnd)
+    { // [tmp] r3k: VU1 run ended on the 65536-cycle MSCAL slice, not on halt/E
+        std::cerr << "[tmp] r3k VU1-slice-exit mscal=0x" << std::hex << g_tmpVuMscalPC
+                  << " pc=0x" << m_state.pc << " cyc=" << std::dec << m_cycle
+                  << " frame=" << g_vifLogFrame << '\n';
+    }
     if (programEnded)
     {
         flushPipelines();

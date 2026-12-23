@@ -245,14 +245,65 @@ inline void ps2TraceGuestWrite(uint8_t *rdram,
                                const char *op,
                                const R5900Context *ctx)
 {
+    // [tmp] r3z46: huge-float watchpoint over the game data heap (rdram
+    // 0x300000..0x390000), gated to the char-load window. r3z45 showed matMul's
+    // copy block freezing per-record huge words into the record slot at ~f4697;
+    // this names every guest store/read of such words so the garbage can be
+    // followed from its source to its consumer.
+    const int f = ps2_log::trace_current_frame();
+    // [tmp] r3z49: heap window keeps the exp filter; the active-stack window
+    // (where matMul's sane-looking vector buffer lives) logs EVERY store in a
+    // narrow frame band so the writer of the +48 column can be named.
+    const bool r49Heap = (f >= 4550 && f <= 4710) && guestAddr >= 0x300000u &&
+                         guestAddr < 0x390000u;
+    static uint64_t r49StackLines = 0;
+    const bool r49Stack = (f >= 4590 && f <= 4635) && guestAddr >= 0x1fffc00u &&
+                          guestAddr < 0x2000000u && r49StackLines < 300000;
+    if (!r49Heap && !r49Stack)
+        return;
+    if (size != 4u && size != 8u)
+        return;
+    const uint32_t wLo = static_cast<uint32_t>(valueLo);
+    const uint32_t wHi = static_cast<uint32_t>(valueHi);
+    if (!r49Stack &&
+        (((wLo >> 23) & 0xFFu) < 0xA0u && ((wHi >> 23) & 0xFFu) < 0xA0u))
+        return;
+    if (r49Stack)
+        r49StackLines++;
+    {
+        std::cerr << "[tmp] r3z46 WR f=" << f << " op=" << op << " pc=" << std::hex
+                  << (ctx != nullptr ? static_cast<uint64_t>(ctx->pc) : 0u)
+                  << " addr=" << guestAddr << " lo=" << wLo;
+        if (size == 8u)
+            std::cerr << " hi=" << wHi;
+        std::cerr << std::dec << '\n' << std::flush;
+    }
+}
+
+inline void ps2TraceGuestRead(uint8_t *rdram,
+                              uint32_t guestAddr,
+                              uint32_t size,
+                              uint64_t value,
+                              const R5900Context *ctx)
+{
     (void)rdram;
-    (void)guestAddr;
-    (void)size;
-    (void)valueLo;
-    (void)valueHi;
-    (void)op;
-    (void)ctx;
-    // TODO we dont need this anymore so on next release it will be deleted
+    // [tmp] r3z46: read-side companion to the write watch above.
+    const int f = ps2_log::trace_current_frame();
+    if (f < 4550 || f > 4710)
+        return;
+    if (guestAddr < 0x300000u || guestAddr >= 0x390000u)
+        return;
+    const uint32_t wLo = static_cast<uint32_t>(value);
+    const uint32_t wHi = (size == 8u) ? static_cast<uint32_t>(value >> 32) : 0u;
+    if (((wLo >> 23) & 0xFFu) >= 0xA0u || ((wHi >> 23) & 0xFFu) >= 0xA0u)
+    {
+        std::cerr << "[tmp] r3z46 RD f=" << f << " pc=" << std::hex
+                  << (ctx != nullptr ? static_cast<uint64_t>(ctx->pc) : 0u)
+                  << " addr=" << guestAddr << " v=" << wLo;
+        if (size == 8u)
+            std::cerr << " hi=" << wHi;
+        std::cerr << std::dec << '\n' << std::flush;
+    }
 }
 
 inline void ps2TraceGuestRangeWrite(uint8_t *rdram,

@@ -20,6 +20,11 @@
 // ps2_vif1_interpreter.cpp can dump VI/VF at kick time. Same library; remove
 // with the [tmp] item 4 logs.
 VU1Interpreter *g_tmpVu1 = nullptr;
+int g_tmpVuLsuTraceN = 0; // [tmp] r3a item 1: bounded VU1 LSU trace, armed per-MSCAL
+int g_tmpVuPcTraceN = 0; // [tmp] r3a item 1: bounded VU1 instruction-path trace
+int g_tmpVuWatchN = 40000; // [tmp] r3a item 1: VU-data write watch in block regions, armed from boot
+int g_tmpVuVfTraceN = 0; // [tmp] r3z3 item 1: bounded VF/ACC write trace, armed per-MSCAL
+uint32_t g_tmpVuMscalPC = 0; // [tmp] r3g: startPC of the current VU1 MSCAL run
 
 #include <iostream>
 #include <stdexcept>
@@ -1863,6 +1868,46 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
 {
     ctx->pc = targetPc;
     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+
+    // [tmp] r3z48: log call args + first words of each arg buffer for the matrix/
+    // animation functions in the char-load window. $a0-$a3 are the low 32 bits of
+    // ctx->r[4..7]. Tells us whether matMul's huge outputs come from huge inputs
+    // (upstream garbage) or from sane inputs (recompiled FPU bug).
+    {
+        const int f48 = ps2_log::trace_current_frame();
+        static int r3z48Lines = 0;
+        if (((f48 >= 4550 && f48 <= 4710) || (f48 >= 4990 && f48 <= 5015)) &&
+            r3z48Lines < 6000 && isCall && rdram != nullptr &&
+            (targetPc == 0x156348u || targetPc == 0x1628e0u || targetPc == 0x161df0u ||
+             targetPc == 0x159f90u || targetPc == 0x168c08u))
+        {
+            const uint64_t a[4] = {
+                static_cast<uint64_t>(_mm_cvtsi128_si64(ctx->r[4])),
+                static_cast<uint64_t>(_mm_cvtsi128_si64(ctx->r[5])),
+                static_cast<uint64_t>(_mm_cvtsi128_si64(ctx->r[6])),
+                static_cast<uint64_t>(_mm_cvtsi128_si64(ctx->r[7]))};
+            std::cerr << "[tmp] r3z48 CALL f=" << f48 << " tgt=" << std::hex << targetPc
+                      << " from=" << sourcePc << " a0=" << (a[0] & 0xffffffffu)
+                      << " a1=" << (a[1] & 0xffffffffu) << " a2=" << (a[2] & 0xffffffffu)
+                      << " a3=" << (a[3] & 0xffffffffu);
+            for (int ai = 0; ai < 3; ++ai)
+            {
+                const uint32_t base = static_cast<uint32_t>(a[ai] & 0xffffffffu);
+                if (base != 0u)
+                {
+                    std::cerr << " w" << ai << ":";
+                    for (int k = 0; k < 16; ++k)
+                    {
+                        uint32_t w = 0u;
+                        std::memcpy(&w, rdram + (base & 0x1ffffffu) + k * 4u, 4u);
+                        std::cerr << " " << std::hex << w;
+                    }
+                }
+            }
+            std::cerr << std::dec << '\n' << std::flush;
+            r3z48Lines++;
+        }
+    }
 
     // Every inter-function transfer is also a deterministic EE safe point.
     // Backward edges inside generated functions use eeCheckpointDue(), while

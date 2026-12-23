@@ -581,15 +581,19 @@ static inline void Ps2FastWrite128(uint8_t *rdram, uint32_t addr, __m128i value)
 
 #define READ32(addr) ([&]() -> uint32_t {                     \
     uint32_t _addr = (uint32_t)(addr);                        \
-    return PS2Runtime::isSpecialAddress(_addr)                \
-        ? runtime->Load32(rdram, ctx, _addr)                  \
-        : FAST_READ32(_addr); }())
+    if (PS2Runtime::isSpecialAddress(_addr))                  \
+        return runtime->Load32(rdram, ctx, _addr);            \
+    const uint32_t _v32 = FAST_READ32(_addr);                 \
+    ps2TraceGuestRead(rdram, _addr, 4u, _v32, ctx);           \
+    return _v32; }())
 
 #define READ64(addr) ([&]() -> uint64_t {                     \
     uint32_t _addr = (uint32_t)(addr);                        \
-    return PS2Runtime::isSpecialAddress(_addr)                \
-        ? runtime->Load64(rdram, ctx, _addr)                  \
-        : FAST_READ64(_addr); }())
+    if (PS2Runtime::isSpecialAddress(_addr))                  \
+        return runtime->Load64(rdram, ctx, _addr);            \
+    const uint64_t _v64 = FAST_READ64(_addr);                 \
+    ps2TraceGuestRead(rdram, _addr, 8u, _v64, ctx);           \
+    return _v64; }())
 
 #define READ128(addr) ([&]() -> __m128i {                     \
     uint32_t _addr = (uint32_t)(addr);                        \

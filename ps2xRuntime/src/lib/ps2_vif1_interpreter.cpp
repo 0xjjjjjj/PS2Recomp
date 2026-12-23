@@ -4,6 +4,7 @@
 #include "runtime/ps2_vu1.h"
 #include "ps2_log.h"
 #include <cstring>
+#include <cstdlib>
 #include <cstdio>
 #include <iomanip>
 
@@ -14,6 +15,13 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 // Halogen may provide a strong definition to re-enable. Remove with [tmp] logs.
 __attribute__((weak)) int g_vifTmpLog = 0;
 extern VU1Interpreter *g_tmpVu1; // [tmp] item 4: defined in ps2_runtime.cpp
+extern int g_tmpVuLsuTraceN; // [tmp] r3a item 1
+extern int g_tmpVuPcTraceN; // [tmp] r3a item 1
+extern int g_tmpVuWatchN; // [tmp] r3g
+extern int g_tmpVuVfTraceN; // [tmp] r3z3 item 1
+extern uint32_t g_tmpVuMscalPC; // [tmp] r3g
+// [tmp] r3a item 1: defined in vu/ps2_vu1_lower.cpp
+void r3aWatch(const char *tag, uint32_t pc, uint64_t cyc, uint32_t addr, uint32_t w0);
 #define TMP_LOG(x)                                                                                                     \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -462,6 +470,18 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
         else if (opcode == VIF_MSCAL || opcode == VIF_MSCALF)
         {
             uint32_t startPC = (uint32_t)imm * 8u;
+            g_tmpVuMscalPC = startPC; // [tmp] r3g: attribute VU writes to their MSCAL run
+            { // [tmp] r3i: arm write watch one frame before the char window
+                static bool r3iArmed = false;
+                const uint32_t f3 = static_cast<uint32_t>(g_vifLogFrame);
+                // [tmp] r3u: arm from f4895 (was 4985) with a big budget so the
+                // early char-window frames are covered too.
+                if (!r3iArmed && f3 >= 4895u && f3 < 5800u)
+                {
+                    r3iArmed = true;
+                    g_tmpVuWatchN = 200000;
+                }
+            }
             // [tmp] round-2 item 00: remember which microprogram is executing;
             // the XGKICK it feeds stamps its GIF packets with this entry.
             extern uint32_t g_tmpGsProvenance;
@@ -493,6 +513,99 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                                 << " top=0x" << runTop << " itop=0x" << runItop
                                 << " dbf=" << std::dec << static_cast<int>(dbf)
                                 << " codeAtStart=0x" << std::hex << cp0 << ' ' << cp1 << '\n');
+            }
+            { // [tmp] r3z41: bracket when the EE record array turns garbage.
+              // A38 located it at rdram 0x37ef70 (16-word records, huge lane-2).
+              // Dump it at early/mid/late char kicks of the frame: garbage already
+              // at the first kick means the EE writer produces it; sane early and
+              // garbage late means something corrupts EE RAM mid-frame.
+              const uint32_t f41 = static_cast<uint32_t>(g_vifLogFrame);
+              if (f41 >= 4400u && f41 < 5400u &&
+                  (startPC == 0x10u || startPC == 0x60u || startPC == 0x210u))
+              {
+                  char lbuf[256];
+                  int lo = std::snprintf(lbuf, sizeof lbuf, "[tmp] r3z41 REC f=%u mscal=0x%x addr=0x37ef70:", f41, startPC);
+                  for (int k = 0; k < 16; ++k)
+                  {
+                      uint32_t w = 0u;
+                      std::memcpy(&w, m_rdram + 0x37ef70u + k * 4u, 4u);
+                      lo += std::snprintf(lbuf + lo, sizeof lbuf - static_cast<size_t>(lo), " %08x", w);
+                  }
+                  std::cerr << lbuf << '\n';
+              }
+            }
+            { // [tmp] r3z43: per-kick char data-path snapshot. At every kick of the
+              // char programs in f5000-5012 dump (a) the EE record array at 0x37ef70
+              // (64 words) and (b) VU1 units 0x0-0x3f, so the upload->stage->MAC->
+              // skin chain can be followed kick by kick. No `continue` anywhere: the
+              // r3z28 build skipped the MSCAL tail on window kicks via a continue in
+              // the r3z42 block, corrupting exactly this window.
+              const uint32_t f43 = static_cast<uint32_t>(g_vifLogFrame);
+              bool r3z47Dump = false;
+              if (f43 >= 5000u && f43 < 5013u &&
+                  (startPC == 0x60u || startPC == 0xf0u || startPC == 0x120u ||
+                   startPC == 0x210u || startPC == 0x220u))
+                  r3z47Dump = true;
+              // [tmp] r3z47: raw-word timeline of the record slot across boot/load,
+              // one dump per frame at selected frames (any MSCAL), to tell an int
+              // table mis-pointed from boot apart from floats corrupted later.
+              static uint32_t lastR3z47Frame = 0xffffffffu;
+              if ((f43 == 80u || f43 == 200u || f43 == 400u || f43 == 800u ||
+                   f43 == 1600u || f43 == 2400u || f43 == 3200u || f43 == 4000u ||
+                   f43 == 4400u || f43 == 4600u || f43 == 4620u || f43 == 4700u) &&
+                  lastR3z47Frame != f43)
+              {
+                  lastR3z47Frame = f43;
+                  r3z47Dump = true;
+              }
+              if (r3z47Dump && m_vu1Data && m_rdram)
+              {
+                  char lbuf[704];
+                  int lo = std::snprintf(lbuf, sizeof lbuf,
+                                         "[tmp] r3z43 REC f=%u mscal=0x%x:", f43, startPC);
+                  for (uint32_t k = 0; k < 64u; ++k)
+                  {
+                      uint32_t w = 0u;
+                      std::memcpy(&w, m_rdram + 0x37ef70u + k * 4u, 4u);
+                      lo += std::snprintf(lbuf + lo, sizeof lbuf - static_cast<size_t>(lo),
+                                          " %08x", w);
+                  }
+                  std::cerr << lbuf << '\n';
+                  for (uint32_t q = 0u; q < 0x40u; q += 8u)
+                  {
+                      int lo2 = std::snprintf(lbuf, sizeof lbuf,
+                                              "[tmp] r3z43 V f=%u mscal=0x%x u=%02x:", f43, startPC, q);
+                      for (uint32_t k = 0; k < 8u; ++k)
+                      {
+                          const uint32_t ubase = (q + k) * 16u;
+                          for (int w32 = 0; w32 < 4; ++w32)
+                          {
+                              uint32_t w = 0u;
+                              std::memcpy(&w, m_vu1Data + ubase + w32 * 4u, 4u);
+                              lo2 += std::snprintf(lbuf + lo2, sizeof lbuf - static_cast<size_t>(lo2),
+                                                   " %08x", w);
+                          }
+                      }
+                      std::cerr << lbuf << '\n';
+                  }
+              }
+            }
+            { // [tmp] r3t: unconditional MSCAL state line for the DBF double-buffer analysis
+                const uint32_t f4 = static_cast<uint32_t>(g_vifLogFrame);
+                if (f4 >= 4900u && f4 < 5800u)
+                {
+                    // [tmp] r3u: re-arm watch/trace on EVERY kick so no writer
+                    // hides behind an exhausted budget between kicks.
+                    g_tmpVuLsuTraceN = 60000;
+                    g_tmpVuPcTraceN = 20000;
+                    g_tmpVuWatchN = 150000;
+                    std::cerr << "[tmp] r3t MSCAL f=" << f4 << " startPC=0x" << std::hex << startPC
+                              << " runTop=0x" << runTop << " itop=0x" << runItop
+                              << " dbf=" << std::dec << static_cast<int>(dbf)
+                              << " base=0x" << std::hex << (vif1_regs.base & 0x3FFu)
+                              << " ofst=0x" << (vif1_regs.ofst & 0x3FFu)
+                              << " topsNext=0x" << (vif1_regs.tops & 0x3FFu) << '\n';
+                }
             }
             { // [tmp] item 4: one-shot VU1 snapshot at each first-seen kick
                 // startPC (charcreate window): full VU1 data + code memory
@@ -548,17 +661,90 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                     }
                 }
             }
+            { // [tmp] r3a item 1 (2026-12-22): char/world-mesh program kick
+              // state dump + bounded LSU trace arm, for the skinning differential.
+              static bool r3aSeen[4] = {false, false, false, false};
+              const int r3aIdx = startPC == 0x210u ? 0 : (startPC == 0x220u ? 1
+                                   : (startPC == 0xf0u ? 2
+                                   : (startPC == 0x60u ? 3 : -1))); // [tmp] r3j: fill program; [tmp] r3z2c: 0x60
+              const uint32_t f3 = static_cast<uint32_t>(g_vifLogFrame);
+              // [tmp] r3z2c: index 3 (0x60) dumps kick state at EVERY in-window
+              // kick, not just the first one -- to see which program last writes
+              // the huge VF1-4 residuals the skinning program inherits.
+              if (r3aIdx >= 0 && f3 >= 5000u && f3 < 5800u
+                  && (r3aIdx == 3 || !r3aSeen[r3aIdx]))
+              {
+                  r3aSeen[r3aIdx] = true;
+                  std::cerr << "[tmp] r3a MSCAL startPC=0x" << std::hex << startPC
+                            << " f=" << std::dec << f3
+                            << " lsu_remaining_before=" << g_tmpVuLsuTraceN << '\n';
+                  if (g_tmpVu1)
+                  {
+                      VU1State &vs = g_tmpVu1->state();
+                      std::cerr << "[tmp] r3a kick vi";
+                      for (int v = 0; v < 16; ++v)
+                          std::cerr << ' ' << std::hex << (static_cast<uint32_t>(vs.vi[v]) & 0xFFFFu);
+                      std::cerr << std::dec << " pc=0x" << std::hex << vs.pc
+                                << " clip=0x" << vs.clip << " top=0x" << vs.top
+                                << " itop=0x" << vs.itop << " mac=" << vs.mac << '\n';
+                      for (int v = 0; v < 32; ++v)
+                      {
+                          uint32_t fw[4] = {0, 0, 0, 0};
+                          for (int c = 0; c < 4; ++c)
+                              std::memcpy(&fw[c], &vs.vf[v][c], 4);
+                          char lbuf[96];
+                          std::snprintf(lbuf, sizeof lbuf,
+                                        "[tmp] r3a kick vf%02d = 0x%08x 0x%08x 0x%08x 0x%08x",
+                                        v, fw[0], fw[1], fw[2], fw[3]);
+                          std::cerr << lbuf << '\n';
+                      }
+                      { // [tmp] r3z2c: ACC residual state too
+                          uint32_t aw[4] = {0, 0, 0, 0};
+                          for (int c = 0; c < 4; ++c)
+                              std::memcpy(&aw[c], &vs.acc[c], 4);
+                          char lbuf[96];
+                          std::snprintf(lbuf, sizeof lbuf,
+                                        "[tmp] r3a kick acc = 0x%08x 0x%08x 0x%08x 0x%08x",
+                                        aw[0], aw[1], aw[2], aw[3]);
+                          std::cerr << lbuf << '\n';
+                      }
+                  }
+              }
+              if (r3aIdx >= 0 && f3 >= 5000u && f3 < 5800u)
+              { // [tmp] r3n: re-arm on EVERY kick in the window, not just first-seen
+                  g_tmpVuLsuTraceN = 60000; // [tmp] r3n: region-filtered LSU trace
+                  g_tmpVuPcTraceN = 20000;
+                  g_tmpVuWatchN = 100000; // [tmp] r3n: region-filtered watch, big budget
+                  g_tmpVuVfTraceN = 30000; // [tmp] r3z3: VF/ACC write trace
+                  g_vifTmpLog = 1; // [tmp] r3h: enable XGKICK issue/overflow logs from here on
+              }
+            }
+            // [tmp] r3z2b item 1: arm a large LSU/PC trace budget on char-era
+            // 0x60 kicks. r3z2 showed program 0x60 (vuSQI pc 0x14f8-0x1510) is
+            // the last writer of grid blocks 0x40-0x2bf that char skinning reads;
+            // this reveals what it reads before storing the patchwork rows.
+            if (startPC == 0x60u)
+            {
+                const uint32_t f6 = static_cast<uint32_t>(g_vifLogFrame);
+                if (f6 >= 5000u && f6 < 5800u)
+                {
+                    g_tmpVuLsuTraceN = 400000;
+                    g_tmpVuPcTraceN = 200000;
+                    g_tmpVuVfTraceN = 60000; // [tmp] r3z3: bigger budget for 0x60
+                }
+            }
             // [tmp] i4b/i4e one-shot VU1 snapshot at the world-mesh kick
             // (MSCAL startPC 0x230, from the per-mesh stream at 0xffd500):
             // program code + full VU1 data memory at kick time, so the
             // matrix source, its value and the vertex scaling can be read.
             static bool v1dwDone = false;
             static bool v1dwPost = false; // [tmp] 2026-12-18: post-run VF/VI dump
+            static bool v1dw220Done = false; // [tmp] r3z2 item 1: also snapshot at char's 0x220 kick
             const uint32_t f = static_cast<uint32_t>(g_vifLogFrame);
             {
-              if (!v1dwDone && startPC == 0x230u && f >= 5000u && f < 5800u)
+              if (!v1dwDone && !v1dw220Done && (startPC == 0x230u || startPC == 0x220u) && f >= 5000u && f < 5800u)
               {
-                  v1dwDone = true;
+                  if (startPC == 0x220u) v1dw220Done = true; else v1dwDone = true; // [tmp] r3z2
                   v1dwPost = true; // [tmp]
                   const VIFRegisters &vr = vif1_regs;
                   std::cerr << "[tmp] VU1DW f=" << f << " kick startPC=0x" << std::hex << startPC
@@ -677,6 +863,16 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                                 << " cmd=0x" << std::hex << cmd
                                 << " top=0x" << runTop << " itop=0x" << runItop
                                 << " dbf=" << std::dec << static_cast<int>(dbf) << '\n');
+            }
+            { // [tmp] r3t: unconditional MSCNT state line for the DBF double-buffer analysis
+                const uint32_t f5 = static_cast<uint32_t>(g_vifLogFrame);
+                if (f5 >= 4900u && f5 < 5800u)
+                    std::cerr << "[tmp] r3t MSCNT f=" << f5 << " runTop=0x" << std::hex << runTop
+                              << " itop=0x" << runItop
+                              << " dbf=" << std::dec << static_cast<int>(dbf)
+                              << " base=0x" << std::hex << (vif1_regs.base & 0x3FFu)
+                              << " ofst=0x" << (vif1_regs.ofst & 0x3FFu)
+                              << " topsNext=0x" << (vif1_regs.tops & 0x3FFu) << '\n';
             }
             if (m_vu1MscntCallback)
                 m_vu1MscntCallback(runTop, runItop);
@@ -834,12 +1030,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
             { // [tmp] item 4: VIF1 UNPACK trace (charcreate window)
                 if (v1win)
                 {
-                    char wbuf[160];
+                    char wbuf[640]; // [tmp] r3z5: widened for the 16-word dump
                     int woff = std::snprintf(wbuf, sizeof wbuf,
-                                             "[tmp] V1UNP f=%u cmd=0x%x num=%u vn=%u vl=%u mask=%u bytes=%u imm=0x%x tops=0x%x src=0x%x:",
+                                             "[tmp] V1UNP f=%u cmd=0x%x num=%u vn=%u vl=%u mask=%u bytes=%u imm=0x%x tops=0x%x dbf=%u src=0x%x:",
                                              v1f, cmd, num, vn, vl, maskEnable ? 1u : 0u, totalBytes, imm,
-                                             (vif1_regs.tops & 0x3FFu), v1src + pos);
-                    for (uint32_t k = 0; k < 4u && pos + k * 4u <= sizeBytes; ++k)
+                                             (vif1_regs.tops & 0x3FFu), (vif1_regs.stat >> 7) & 1u, v1src + pos);
+                    for (uint32_t k = 0; k < 16u && pos + k * 4u <= sizeBytes; ++k) // [tmp] r3z5: full payload
                     {
                         uint32_t wv = 0u;
                         std::memcpy(&wv, data + pos + k * 4u, 4);
@@ -854,6 +1050,49 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                 vuAddr = (vuAddr + (vif1_regs.tops & 0x3FFu)) & 0x3FFu;
 
             const bool zeroExtend = (imm & 0x4000u) != 0u;
+
+            { // [tmp] r3z9: locate the EE buffer that feeds the imm-bit15 uploads
+              // (the ones whose words land in vf01-04 at the 0x10/0x60 kicks). Scan
+              // rdram for the payload's first word pair at two occurrences and dump
+              // context around each hit, to see whether the buffer is a clean array
+              // with one corrupted component or wholly different from intent.
+                if (v1win && (imm & 0x8000u) != 0u && totalBytes >= 8u)
+                {
+                    static int r3z9N = 0;
+                    ++r3z9N;
+                    if (r3z9N != 1 && r3z9N != 40)
+                    { // skip the scan for other uploads; fall through to nothing
+                    }
+                    if (r3z9N == 1 || r3z9N == 40)
+                    {
+                        uint32_t p0 = 0u, p1 = 0u;
+                        std::memcpy(&p0, data + pos, 4u);
+                        std::memcpy(&p1, data + pos + 4u, 4u);
+                        int r3z9Hits = 0; // [tmp] r3z43: cap hit dumps
+                        for (uint32_t off = 0u; off + 8u <= PS2_RAM_SIZE; off += 4u)
+                        {
+                            uint32_t a = 0u, b = 0u;
+                            std::memcpy(&a, m_rdram + off, 4u);
+                            std::memcpy(&b, m_rdram + off + 4u, 4u);
+                        if (a == p0 && b == p1 && (p0 != 0u || p1 != 0u) && ++r3z9Hits <= 16)
+                        {
+                            char lbuf[640];
+                            int lo = std::snprintf(lbuf, sizeof lbuf, "[tmp] r3z9 n=%d f=%u hit=0x%x ctx:",
+                                                   r3z9N, g_vifLogFrame, off);
+                            for (int k = -8; k < 40; ++k)
+                            {
+                                const int64_t ai = static_cast<int64_t>(off) + static_cast<int64_t>(k) * 4;
+                                uint32_t w = 0u;
+                                if (ai >= 0 && ai + 4 <= static_cast<int64_t>(PS2_RAM_SIZE))
+                                    std::memcpy(&w, m_rdram + ai, 4u);
+                                lo += std::snprintf(lbuf + lo, sizeof lbuf - static_cast<size_t>(lo), " %08x", w);
+                            }
+                            std::cerr << lbuf << '\n';
+                        }
+                    }
+                }
+            }
+            } // [tmp] r3z9 block close
 
             if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
             {
@@ -998,6 +1237,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                     {
                         uint32_t copyBytes = (bytesPerVector < 16u) ? bytesPerVector : 16u;
                         std::memcpy(m_vu1Data + destOff, srcVec, copyBytes);
+                        r3aWatch("unpraw", imm, g_vifLogFrame, destOff, *(const uint32_t *)srcVec); // [tmp] r3a
                         continue;
                     }
 
@@ -1049,6 +1289,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                         lanes[field] = writeVal;
                     }
 
+                    // [tmp] r3z40: causal test - zero lane 2 of char-window unpack vectors
+                    static const bool r3z40On = std::getenv("HALOGEN_R3Z40") != nullptr;
+                    if (r3z40On && g_vifLogFrame >= 5000)
+                        lanes[2] = 0.0f;
+
+                    r3aWatch("unp", imm, g_vifLogFrame, destOff, lanes[0]); // [tmp] r3a (pc field = VIF imm)
                     std::memcpy(m_vu1Data + destOff, lanes, sizeof(lanes));
                 }
             }

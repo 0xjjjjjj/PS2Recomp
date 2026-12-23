@@ -4,8 +4,11 @@
 #include "runtime/ps2_memory.h"
 #include "ps2_vu1_detail.h"
 
+#include <cstdlib> // [tmp] r3y
 #include <cmath>
+#include <cstdio> // [tmp] r3z2
 #include <cstring>
+#include <iostream> // [tmp] r3a item 1
 #include <limits>
 
 namespace
@@ -66,6 +69,91 @@ namespace
     }
 }
 
+// [tmp] r3a item 1 (2026-12-22): bounded LSU trace for the char-program
+// (MSCAL 0x210/0x220) spike differential; armed per-MSCAL from the VIF1
+// handler, counts down here so a run stays readable.
+static void r3aLsuTrace(uint32_t pc, uint64_t cyc, const char *op, uint32_t addr,
+                        uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3)
+{
+    static const bool r3wFull = std::getenv("HALOGEN_R3W") != nullptr; // [tmp] r3y: full LSU watch for char programs
+    if (!((addr < 0x400u) || (addr >= 0x3f80u) || (g_tmpVuMscalPC == 0x60u)) &&
+        !(r3wFull && (g_tmpVuMscalPC == 0x210u || g_tmpVuMscalPC == 0x220u)) &&
+        g_tmpVuMscalPC != 0xd0u) // [tmp] r3z9: trace program 0xd0 (writes the rows 0x220 consumes)
+        // [tmp] r3n: only trace block/tag-region LSU ops; [tmp] r3s: everything
+        // while program 0x60 runs, to catch its input reads.
+        return;
+    if (g_tmpVuLsuTraceN <= 0)
+        return;
+    --g_tmpVuLsuTraceN;
+    // [tmp] r3z10: stamp the MSCAL entry so ops in the shared code image can be
+    // attributed to their program (pc alone is ambiguous across 0x60/0xd0/0x210/0x220).
+    std::cerr << "[tmp] r3a LSU " << op << " pc=0x" << std::hex << pc
+              << " mscal=0x" << g_tmpVuMscalPC
+              << " cyc=" << std::dec << cyc << " addr=0x" << std::hex << addr
+              << " w=0x" << w0 << " 0x" << w1 << " 0x" << w2 << " 0x" << w3 << '\n';
+}
+
+// [tmp] r3z2 item 1: last-writer table for every 16B block below 0x2c0. The
+// region watch never logged 0x0-0x2bf outside mscal 0x220, so the writer of
+// the matrix-grid rows char's skinning reads (0x80-0xf0) was a blind spot.
+// Overwrite-only, no log spam; dumped once at the first 0x220 kick after f5000.
+extern int g_vifLogFrame; // weak def in vendor, strong def in main_headless_render.cpp
+struct R3LastWriter
+{
+    uint64_t cyc = 0;
+    uint32_t mscal = 0;
+    uint32_t pc = 0;
+    char tag[8] = {0};
+};
+static R3LastWriter g_r3lw[0x2c0u / 16u];
+static bool g_r3lwDumped = false;
+
+// [tmp] r3a item 1: write watch - who fills the VU-data block regions?
+void r3aWatch(const char *tag, uint32_t pc, uint64_t cyc, uint32_t addr, uint32_t w0)
+{
+    // [tmp] r3z2: record last writer of each low block (every write path to
+    // VU1 memory passes here: vuSQ/vuISW/vuSQI/vuSQD stores + unp/unpraw).
+    if (addr < 0x2c0u)
+    {
+        R3LastWriter &e = g_r3lw[addr >> 4];
+        e.cyc = cyc;
+        e.mscal = g_tmpVuMscalPC;
+        e.pc = pc;
+        std::snprintf(e.tag, sizeof e.tag, "%s", tag);
+    }
+    if (!g_r3lwDumped && g_tmpVuMscalPC == 0x220u && g_vifLogFrame >= 5000)
+    {
+        g_r3lwDumped = true;
+        for (uint32_t b = 0; b < 0x2c0u / 16u; ++b)
+        {
+            const R3LastWriter &e = g_r3lw[b];
+            if (e.cyc == 0)
+                continue;
+            std::cerr << "[tmp] r3z2 LW blk=0x" << std::hex << (b * 16u) << " cyc=" << std::dec
+                      << e.cyc << " mscal=0x" << std::hex << e.mscal << " pc=0x" << e.pc
+                      << " tag=" << e.tag << '\n';
+        }
+        std::cerr << "[tmp] r3z2 LW done f=" << g_vifLogFrame << '\n';
+    }
+    // [tmp] r3l item 1: region filter BEFORE the budget decrement, so fill
+    // sweeps of other regions cannot exhaust the watch: char's mystery block
+    // ([tmp] r3u: widened from 0x300 to 0x2c0 to cover the row-3 quads and
+    // the 0x2c0-0x2f0 reads char's skinning loop makes) plus tag region.
+    static const bool r3wFullW = std::getenv("HALOGEN_R3W") != nullptr; // [tmp] r3y
+    if (!((addr >= 0x2c0u && addr < 0x400u) || (addr >= 0x3f80u)))
+    {
+        if (!(r3wFullW && g_tmpVuMscalPC == 0x220u)) // [tmp] r3y: all writes while char's 0x220 runs
+            return;
+    }
+    if (g_tmpVuWatchN <= 0)
+        return;
+    // [tmp] r3f: watch ALL regions (was block-only; content region blind spot)
+    --g_tmpVuWatchN;
+    std::cerr << "[tmp] r3a W " << tag << " pc=0x" << std::hex << pc << " mscal=0x" << g_tmpVuMscalPC
+              << " cyc=" << std::dec << cyc
+              << " addr=0x" << std::hex << addr << " w=0x" << w0 << '\n';
+}
+
 // ============================================================================
 // Lower instructions
 // ============================================================================
@@ -93,6 +181,7 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
         {
             float tmp[4];
             std::memcpy(tmp, vuData + addr, 16);
+            { uint32_t bw[4]; std::memcpy(bw, tmp, sizeof bw); r3aLsuTrace(m_state.pc, m_cycle, "LQ", addr, bw[0], bw[1], bw[2], bw[3]); } // [tmp] r3a
             applyDest(m_state.vf[it], tmp, dest);
         }
         return;
@@ -109,6 +198,8 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
         {
             uint32_t words[4]{};
             std::memcpy(words, m_state.vf[is], sizeof(words));
+            r3aLsuTrace(m_state.pc, m_cycle, "SQ", addr, words[0], words[1], words[2], words[3]); // [tmp] r3a
+            r3aWatch("vuSQ", m_state.pc, m_cycle, addr, words[0]); // [tmp] r3a
             queueStore(addr, words, dest);
         }
         return;
@@ -134,6 +225,7 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
                 comp = 3;
             uint32_t v;
             std::memcpy(&v, vuData + addr + comp * 4, 4);
+            r3aLsuTrace(m_state.pc, m_cycle, "ILW", addr + comp * 4u, v, 0, 0, 0); // [tmp] r3a
             if (it != 0)
                 m_state.vi[it] = (int32_t)(int16_t)(v & 0xFFFF);
         }
@@ -151,6 +243,8 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
         {
             const uint32_t val = static_cast<uint32_t>(static_cast<uint16_t>(m_state.vi[it] & 0xFFFF));
             const uint32_t words[4] = {val, val, val, val};
+            r3aLsuTrace(m_state.pc, m_cycle, "ISW", addr, val, 0, 0, 0); // [tmp] r3a
+            r3aWatch("vuISW", m_state.pc, m_cycle, addr, val); // [tmp] r3a
             queueStore(addr, words, dest);
         }
         return;
@@ -448,6 +542,7 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
                 {
                     float tmp[4];
                     std::memcpy(tmp, vuData + addr, 16);
+                    { uint32_t bw[4]; std::memcpy(bw, tmp, sizeof bw); r3aLsuTrace(m_state.pc, m_cycle, "LQI", addr, bw[0], bw[1], bw[2], bw[3]); } // [tmp] r3a
                     applyDest(m_state.vf[vfT], tmp, dest);
                 }
                 if (viS != 0)
@@ -462,6 +557,8 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
                 {
                     uint32_t words[4]{};
                     std::memcpy(words, m_state.vf[vfS], sizeof(words));
+                    r3aLsuTrace(m_state.pc, m_cycle, "SQI", addr, words[0], words[1], words[2], words[3]); // [tmp] r3a
+                    r3aWatch("vuSQI", m_state.pc, m_cycle, addr, words[0]); // [tmp] r3a
                     queueStore(addr, words, dest);
                 }
                 if (viT != 0)
@@ -478,6 +575,7 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
                 {
                     float tmp[4];
                     std::memcpy(tmp, vuData + addr, 16);
+                    { uint32_t bw[4]; std::memcpy(bw, tmp, sizeof bw); r3aLsuTrace(m_state.pc, m_cycle, "LQD", addr, bw[0], bw[1], bw[2], bw[3]); } // [tmp] r3a
                     applyDest(m_state.vf[vfT], tmp, dest);
                 }
                 return;
@@ -492,6 +590,8 @@ void VU1Interpreter::execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSiz
                 {
                     uint32_t words[4]{};
                     std::memcpy(words, m_state.vf[vfS], sizeof(words));
+                    r3aLsuTrace(m_state.pc, m_cycle, "SQD", addr, words[0], words[1], words[2], words[3]); // [tmp] r3a
+                    r3aWatch("vuSQD", m_state.pc, m_cycle, addr, words[0]); // [tmp] r3a
                     queueStore(addr, words, dest);
                 }
                 return;

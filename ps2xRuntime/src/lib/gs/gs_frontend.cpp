@@ -790,6 +790,18 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     static int i6SigLog = 0;
     static FILE *i6File = nullptr;
     const int i6Cur = g_vifLogFrame;
+    // [tmp] r4e item 2: per-frame count of GIF packets reaching the GS frontend, so a
+    // dropped-packet path upstream cannot hide behind silence.
+    static int s_r4eLast = -1;
+    static uint32_t s_r4eCount = 0;
+    if (i6Cur != s_r4eLast)
+    {
+        if (s_r4eLast >= 4976 && s_r4eLast <= 5060 && s_r4eCount != 0)
+            std::cerr << "[tmp] r4e PKTS f=" << s_r4eLast << " n=" << s_r4eCount << std::endl;
+        s_r4eLast = i6Cur;
+        s_r4eCount = 0;
+    }
+    ++s_r4eCount;
     // [tmp] round-2 item 1 (resumed): once per frame inside the charcreate
     // window, snapshot the display registers the CRTC reads (PMODE via the
     // sceGs syscalls, DISPFB/DISPLAY via regAddr 0x59-0x5c) plus both
@@ -1724,6 +1736,15 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     case GS_REG_FRAME_2:
     {
         int ci = (regAddr == GS_REG_FRAME_2) ? 1 : 0;
+        // [tmp] r4d item 2: did the game ever send a draw-env with a nonzero FBP in the window?
+        if (g_vifLogFrame >= 4890 && g_vifLogFrame <= 5200)
+        {
+            static int s_r4dFrame = 0;
+            if (++s_r4dFrame <= 20000)
+                std::cerr << "[tmp] r4d FRAME f=" << g_vifLogFrame << " ci=" << ci
+                          << " fbp=0x" << std::hex << (value & 0x1FFu)
+                          << " fbw=" << std::dec << ((value >> 16) & 0x3Fu) << std::endl;
+        }
         m_ctx[ci].frame.fbp = static_cast<uint32_t>(value & 0x1FF);
         m_ctx[ci].frame.fbw = static_cast<uint32_t>((value >> 16) & 0x3F);
         m_ctx[ci].frame.psm = static_cast<uint8_t>((value >> 24) & 0x3F);
@@ -1780,10 +1801,10 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
         // (pages 280/350); log every transfer so the copy/downsample pass
         // between them can be measured offline. Capped to keep the log small.
         static int i6BlitLog = 0;
-        if (i6BlitLog < 2000 && g_vifLogFrame >= 4800 && g_vifLogFrame <= 6200)
+        if (i6BlitLog < 40000 && g_vifLogFrame >= 4890 && g_vifLogFrame <= 5200)
         {
             ++i6BlitLog;
-            std::cerr << "[tmp] GSBLIT f=" << g_vifLogFrame
+            std::cerr << "[tmp] r4a GSBLIT f=" << g_vifLogFrame
                       << " sbp=" << m_bitbltbuf.sbp << " sbw=" << (int)m_bitbltbuf.sbw
                       << " spsm=" << (int)m_bitbltbuf.spsm
                       << " dbp=" << m_bitbltbuf.dbp << " dbw=" << (int)m_bitbltbuf.dbw
@@ -1917,18 +1938,47 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     case 0x59:
         if (m_privRegs)
             m_privRegs->dispfb1 = value;
+        // [tmp] r4a item 2: log every DISPFB/DISPLAY register write in the char-load window.
+        if (g_vifLogFrame >= 4890 && g_vifLogFrame <= 5200)
+        {
+            static int s_r4aDispWrites = 0;
+            if (++s_r4aDispWrites <= 20000)
+                std::cerr << "[tmp] r4a DISPREG f=" << g_vifLogFrame << " reg=0x59" << " val=0x" << std::hex << value << std::dec
+                          << std::endl;
+        }
         break;
     case 0x5a:
         if (m_privRegs)
             m_privRegs->display1 = value;
+        if (g_vifLogFrame >= 4890 && g_vifLogFrame <= 5200)
+        {
+            static int s_r4aDispWrites = 0;
+            if (++s_r4aDispWrites <= 20000)
+                std::cerr << "[tmp] r4a DISPREG f=" << g_vifLogFrame << " reg=0x5a" << " val=0x" << std::hex << value << std::dec
+                          << std::endl;
+        }
         break;
     case 0x5b:
         if (m_privRegs)
             m_privRegs->dispfb2 = value;
+        if (g_vifLogFrame >= 4890 && g_vifLogFrame <= 5200)
+        {
+            static int s_r4aDispWrites = 0;
+            if (++s_r4aDispWrites <= 20000)
+                std::cerr << "[tmp] r4a DISPREG f=" << g_vifLogFrame << " reg=0x5b" << " val=0x" << std::hex << value << std::dec
+                          << std::endl;
+        }
         break;
     case 0x5c:
         if (m_privRegs)
             m_privRegs->display2 = value;
+        if (g_vifLogFrame >= 4890 && g_vifLogFrame <= 5200)
+        {
+            static int s_r4aDispWrites = 0;
+            if (++s_r4aDispWrites <= 20000)
+                std::cerr << "[tmp] r4a DISPREG f=" << g_vifLogFrame << " reg=0x5c" << " val=0x" << std::hex << value << std::dec
+                          << std::endl;
+        }
         break;
     case 0x5f:
         if (m_privRegs)

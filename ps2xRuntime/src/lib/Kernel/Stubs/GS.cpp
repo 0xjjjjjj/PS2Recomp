@@ -801,8 +801,19 @@ namespace ps2_stubs
         GsDispEnvMem env{};
         if (!readGsDispEnv(rdram, envAddr, env))
         {
+            // [tmp] r4f item 2: a silent -1 here would leave DISPFB stuck at boot values.
+            static int s_r4fPut = 0;
+            if (++s_r4fPut <= 2000)
+                std::cerr << "[tmp] r4f PutDispEnv FAIL env=0x" << std::hex << envAddr << std::dec << std::endl;
             setReturnS32(ctx, -1);
             return;
+        }
+        {
+            // [tmp] r4f item 2: every applied display env, with its DISPFB value.
+            static int s_r4fPutOk = 0;
+            if (++s_r4fPutOk <= 2000)
+                std::cerr << "[tmp] r4f PutDispEnv ok env=0x" << std::hex << envAddr
+                          << " dispfb=0x" << env.dispfb << " pmode=0x" << env.pmode << std::dec << std::endl;
         }
         applyGsDispEnv(runtime, env);
         setReturnS32(ctx, 0);
@@ -817,6 +828,10 @@ namespace ps2_stubs
         const uint8_t *tagPtr = getConstMemPtr(rdram, tagAddr);
         if (!tagPtr)
         {
+            // [tmp] r4f item 2: PutDrawEnv failures would silently drop draw-env changes.
+            static int s_r4fDraw = 0;
+            if (++s_r4fDraw <= 2000)
+                std::cerr << "[tmp] r4f PutDrawEnv FAIL tag=0x" << std::hex << tagAddr << std::dec << std::endl;
             setReturnS32(ctx, -1);
             return;
         }
@@ -1180,6 +1195,10 @@ namespace ps2_stubs
         GsDBuffDcMem db{};
         if (!runtime || !readGsDBuffDc(rdram, envAddr, db))
         {
+            // [tmp] r4f item 2: SwapDBuffDc failures would silently freeze the DBB flip.
+            static int s_r4fSwap = 0;
+            if (++s_r4fSwap <= 2000)
+                std::cerr << "[tmp] r4f SwapDBuffDc FAIL env=0x" << std::hex << envAddr << std::dec << std::endl;
             setReturnS32(ctx, -1);
             return;
         }

@@ -4,11 +4,15 @@
 #include "ps2_log.h"
 #include <atomic>
 #include <cstring>
+#include <cstdlib> // [tmp] r3z8: getenv for HALOGEN_VUALIAS
 #include <limits>
 #include <stdexcept>
 #include <algorithm>
 #include <string>
 #include <vector>
+
+extern int g_vifLogFrame; // [tmp] r3z5: weak def in vendor, strong def in main_headless_render.cpp
+static uint64_t s_r3z5Vif1ChainSeq = 0; // [tmp] r3z5b: one per queued VIF1 chain transfer
 
 namespace
 {
@@ -282,7 +286,7 @@ PS2Memory::~PS2Memory()
         delete[] m_vu1Code;
         m_vu1Code = nullptr;
     }
-    if (m_vu1Data)
+    if (m_vu1Data && !m_vu1DataAliased) // [tmp] r3z8: aliased to m_vu1Code, already freed above
     {
         delete[] m_vu1Data;
         m_vu1Data = nullptr;
@@ -316,7 +320,8 @@ bool PS2Memory::initialize(size_t ramSize)
         delete[] m_vu0Code;
         delete[] m_vu0Data;
         delete[] m_vu1Code;
-        delete[] m_vu1Data;
+        if (!m_vu1DataAliased) // [tmp] r3z8: aliased to m_vu1Code, already deleted above
+            delete[] m_vu1Data;
         m_rdram = nullptr;
         m_scratchpad = nullptr;
         ps2SetScratchpadHostPtr(nullptr);
@@ -391,6 +396,15 @@ bool PS2Memory::initialize(size_t ramSize)
         m_vu1Data = new uint8_t[PS2_VU1_DATA_SIZE];
         std::memset(m_vu1Code, 0, PS2_VU1_CODE_SIZE);
         std::memset(m_vu1Data, 0, PS2_VU1_DATA_SIZE);
+        if (std::getenv("HALOGEN_VUALIAS") && std::getenv("HALOGEN_VUALIAS")[0] == '1')
+        { // [tmp] r3z8: hardware has ONE 16KB VU1 micro memory (PCSX2: VU.Micro==VU.Mem,
+          // unpack dest and LQ/SQ and TPC all index it); this fork splits code/data into two
+          // buffers, so unpacked data never lands on executing code and program stores never
+          // clobber fetches. Alias data onto code to test the hardware semantics.
+            delete[] m_vu1Data;
+            m_vu1Data = m_vu1Code;
+            m_vu1DataAliased = true;
+        }
         markVU0CodeModified();
         markVU1CodeModified();
 
@@ -1336,9 +1350,58 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
             const uint32_t qwc = m_ioRegisters[channelBase + 0x20];
             m_dmaStartCount.fetch_add(1, std::memory_order_relaxed);
 
+            // [tmp] r3z6: EE-source census for VIF1 uploads (char window). Logs srcAddr+qw for
+            // every mode-0 and chain-path transfer toward VIF1 and one-shot dumps each distinct
+            // source buffer, to answer whether sane float bone matrices ever leave EE memory.
+            static uint32_t s_r3z6Dumped[512];
+            static int s_r3z6NDumped = 0;
+            auto r3z6LogSrc = [&](uint32_t srcAddr, uint32_t qw) {
+                if (channelBase != 0x10009000u) return;
+                if (g_vifLogFrame < 5000 || g_vifLogFrame >= 5800) return;
+                const uint32_t src = translateAddress(srcAddr);
+                const bool scr = isScratchpad(srcAddr);
+                const uint8_t *dbase = scr ? m_scratchpad : m_rdram;
+                const uint32_t dmax = scr ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+                std::cerr << "[tmp] r3z6 M f=" << std::dec << g_vifLogFrame
+                          << " srcAddr=0x" << std::hex << srcAddr << " qw=" << std::dec << qw;
+                for (int i = 0; i < 8 && src + (uint32_t)(i * 4) < dmax; ++i) {
+                    uint32_t w = 0;
+                    std::memcpy(&w, dbase + src + i * 4, 4);
+                    std::cerr << " w" << std::dec << i << "=0x" << std::hex << w;
+                }
+                std::cerr << '\n';
+                bool seen = false;
+                for (int i = 0; i < s_r3z6NDumped; ++i)
+                    if (s_r3z6Dumped[i] == srcAddr) { seen = true; break; }
+                if (!seen && s_r3z6NDumped < 512) {
+                    s_r3z6Dumped[s_r3z6NDumped++] = srcAddr;
+                    std::cerr << "[tmp] r3z6 DUMP src=0x" << std::hex << srcAddr << ':';
+                    for (int i = 0; i < 64 && src + (uint32_t)(i * 4) < dmax; ++i) {
+                        uint32_t w = 0;
+                        std::memcpy(&w, dbase + src + i * 4, 4);
+                        std::cerr << ' ' << std::hex << w;
+                    }
+                    std::cerr << '\n';
+                }
+            };
+
             if (tryProcessScratchpadDma(channelBase, value) || tryStartIpuDma(channelBase, value))
             {
                 return true;
+            }
+
+            // [tmp] r4b item 2/3: log DMA starts on channels this runtime does not process, so a
+            // missing display-copy (or any) channel cannot hide behind the silent swallow below.
+            if (channelBase != 0x1000A000u && channelBase != 0x10009000u && channelBase != 0x10008000u)
+            {
+                static int s_r4bUnhandled = 0;
+                if (++s_r4bUnhandled <= 4000)
+                    std::cerr << "[tmp] r4b DMA f=" << g_vifLogFrame
+                              << " base=0x" << std::hex << channelBase
+                              << " chcr=0x" << value
+                              << " madr=0x" << m_ioRegisters[channelBase + 0x10]
+                              << " qwc=0x" << m_ioRegisters[channelBase + 0x20]
+                              << std::dec << std::endl;
             }
 
             if ((channelBase == 0x1000A000u || channelBase == 0x10009000u || channelBase == 0x10008000u) && (m_gsVRAM || channelBase == 0x10008000u))
@@ -1365,6 +1428,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
 
                 if (mode == 0 && qwc > 0)
                 {
+                    r3z6LogSrc(madr, qwc); // [tmp] r3z6
                     enqueueTransfer(madr, qwc);
                 }
                 else if (mode == 1)
@@ -1378,14 +1442,38 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     // list can hold several thousand tags.
                     const int kMaxChainTags = 1 << 20;
                     std::vector<uint8_t> chainBuf;
+                    // [tmp] r3z5c: one seq per VIF1 drain, assigned up front so the TAG/CHN/PROC
+                    // lines of one transfer share it (gaps are fine: drains that queue nothing
+                    // simply have no CHN/TAG lines).
+                    uint64_t r3z5Seq = (channelBase == 0x10009000u) ? ++s_r3z5Vif1ChainSeq : 0;
 
                     auto appendData = [&](uint32_t srcAddr, uint32_t qwCount)
                     {
                         const uint64_t bytes64 = static_cast<uint64_t>(qwCount) * 16ull;
                         uint32_t bytes = (bytes64 > 0xFFFFFFFFull) ? 0xFFFFFFFFu : static_cast<uint32_t>(bytes64);
+                        r3z6LogSrc(srcAddr, qwCount); // [tmp] r3z6
                         const bool scratch = isScratchpad(srcAddr);
                         uint32_t src = 0;
                         src = translateAddress(srcAddr);
+                        { // [tmp] r3z5: VIF1 chain payload source trace (char window).
+                          // The chain path loses the EE source address (pt.srcAddr=0), so the
+                          // V1UNP log shows the 0xdead sentinel. Log the real EE tag/data here.
+                          if (channelBase == 0x10009000u && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
+                          {
+                              uint32_t w0 = 0u;
+                              const bool scr = isScratchpad(srcAddr);
+                              const uint8_t *dbase = scr ? m_scratchpad : m_rdram;
+                              const uint32_t dmax = scr ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+                              if (src < dmax)
+                                  std::memcpy(&w0, dbase + src, 4);
+                              std::cerr << "[tmp] r3z5 CHN t=" << r3z5Seq
+                                        << " f=" << std::hex << g_vifLogFrame
+                                        << " srcAddr=0x" << srcAddr
+                                        << " off=" << std::dec << (uint32_t)chainBuf.size()
+                                        << " qw=" << qwCount
+                                        << " w0=0x" << std::hex << w0 << '\n';
+                          }
+                        }
                         const uint8_t *base2;
                         uint32_t maxSz2;
                         if (scratch)
@@ -1479,6 +1567,17 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                             addr &= 0x7FFFFFFFu;
                         lastTagUpper = static_cast<uint32_t>((tag >> 16) & 0xFFFFu);
                         ++tagsProcessed;
+                        { // [tmp] r3z5c: raw chain tag dump (VIF1, char window) so the tag
+                          // semantics (CNT/REF/CALL/RET/END) can be checked against PCSX2.
+                          if (channelBase == 0x10009000u && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
+                              std::cerr << "[tmp] r3z5c TAG t=" << r3z5Seq
+                                        << " f=" << std::hex << g_vifLogFrame
+                                        << " tagAddr=0x" << tagAddr
+                                        << " raw=0x" << tag
+                                        << std::dec << " id=" << ((tag >> 28) & 0x7)
+                                        << " qwc=" << tagQwc
+                                        << " addr=0x" << std::hex << addr << '\n';
+                        }
 
                         uint32_t dataAddr = 0;
                         bool hasPayload = (tagQwc > 0);
@@ -1582,6 +1681,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         pt.fromScratchpad = false;
                         pt.srcAddr = 0;
                         pt.qwc = 0;
+                        pt.r3z5Seq = r3z5Seq; // [tmp] r3z5b
                         pt.chainData = std::move(chainBuf);
                         if (channelBase == 0x1000A000)
                         {
@@ -2170,6 +2270,10 @@ void PS2Memory::processPendingTransfers()
     {
         if (!p.chainData.empty())
         {
+            // [tmp] r3z5b: separator so V1UNP pos values join to the CHN tags of this transfer.
+            std::cerr << "[tmp] r3z5b PROC t=" << p.r3z5Seq
+                      << " f=" << std::hex << g_vifLogFrame
+                      << std::dec << " bytes=" << p.chainData.size() << '\n';
             processVIF1Data(p.chainData.data(), static_cast<uint32_t>(p.chainData.size()));
         }
         else if (p.qwc > 0)
