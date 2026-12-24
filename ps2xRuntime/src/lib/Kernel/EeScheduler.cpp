@@ -11,9 +11,11 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <vector>
 #include <stdexcept>
 
 extern int g_vifLogFrame; // [tmp] r3j window gate (defined in ps2_runtime.cpp / halogen src)
+uint32_t Rcc2TargetTotal(uint32_t i); // [tmp] r4a: defined in ps2_runtime.cpp
 
 namespace
 {
@@ -60,6 +62,15 @@ namespace
     bool r3qTraceEnabled()
     {
         static const bool enabled = std::getenv("HALOGEN_R3Q") != nullptr;
+        return enabled;
+    }
+
+    // [tmp] r4a (round 4 item 1): EE-clock vs wall-time probe (HALOGEN_R4A=1).
+    // Prints m_eeCycle, delivered VBLANKs and host microseconds every 65536 run()
+    // iterations so the charge model can be checked against cycles per second.
+    bool r4aProbeEnabled()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R4A") != nullptr;
         return enabled;
     }
 
@@ -224,8 +235,59 @@ void EeScheduler::run()
     int r3kIdlePrints = 0;
     int r3kRunPrints = 0;
 
+    unsigned long long r4aN = 0;
+    const bool r4aOn = r4aProbeEnabled();
+    const auto r4aStart = std::chrono::steady_clock::now();
+    // [tmp] r4b (round 4 item 1): split host time inside run() into guest-call,
+    // blocked-wait and scheduler bookkeeping, so a slow phase can be told apart
+    // from an emulator that is simply waiting for a hardware event.
+    unsigned long long r4bCallUs = 0, r4bWaitUs = 0;
+    unsigned long long r4bCalls = 0, r4bWaits = 0, r4bCallMax = 0;
+    // [tmp] r4c: host microseconds per call site, so the slow phase can be
+    // attributed to the guest functions that eat it (top entries printed).
+    std::map<uint32_t, unsigned long long> r4cPcUs;
+    long long r4bLastUs = 0; // [tmp] r4b: previous interval's wall timestamp
+    const auto r4bUs = [](const std::chrono::steady_clock::time_point &a,
+                          const std::chrono::steady_clock::time_point &b) -> long long {
+        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
+    };
     while (!m_stopRequested.load(std::memory_order_acquire))
     {
+        if (r4aOn && ((++r4aN & 0x1FFFu) == 0u))
+        {
+            const long long r4aUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                        std::chrono::steady_clock::now() - r4aStart).count();
+            const GuestThread *r4aTh = currentThread();
+            std::cerr << "[tmp] r4a EE us=" << r4aUs << " cyc=" << m_eeCycle
+                      << " vblank=" << m_r4aVblanks.load(std::memory_order_relaxed)
+                      << " cycPerSec=" << (r4aUs > 0 ? (long long)m_eeCycle * 1000000 / r4aUs : 0)
+                      << " dispatches=" << r4aN
+                      << " engineFrames=" << Rcc2TargetTotal(0) // [tmp] r4a
+                      << " callUs=" << r4bCallUs << " waitUs=" << r4bWaitUs
+                      << " otherUs=" << (r4aUs - r4bLastUs - (long long)r4bCallUs
+                                         - (long long)r4bWaitUs)
+                      << " calls=" << r4bCalls
+                      << " waits=" << r4bWaits << " callMaxUs=" << r4bCallMax; // [tmp] r4b
+            { // [tmp] r4c: top 6 call sites by host time this interval
+                std::vector<std::pair<unsigned long long, uint32_t>> r4cTop;
+                r4cTop.reserve(r4cPcUs.size());
+                for (const auto &kv : r4cPcUs)
+                    r4cTop.emplace_back(kv.second, kv.first);
+                std::sort(r4cTop.begin(), r4cTop.end(),
+                          [](const auto &a, const auto &b) { return a.first > b.first; });
+                for (std::size_t i = 0; i < r4cTop.size() && i < 6u; ++i)
+                    std::cerr << " site=0x" << std::hex << r4cTop[i].second << std::dec
+                              << ":" << r4cTop[i].first;
+            }
+            if (r4aTh != nullptr)
+                std::cerr << " thr" << r4aTh->id << "=st" << (int)r4aTh->status
+                          << ",pc0x" << std::hex << r4aTh->context.pc << std::dec;
+            std::cerr << std::endl;
+            r4bCallUs = r4bWaitUs = 0;
+            r4bCalls = r4bWaits = r4bCallMax = 0;
+            r4cPcUs.clear();
+            r4bLastUs = r4aUs;
+        }
         processPendingEvents();
         if (r3kVblankHostPaced() && r3kRunPrints < 20 && (++r3kRunPrints % 4) == 0)
             std::cerr << "[tmp] r3k LOOP cur=" << m_currentThreadId
@@ -248,7 +310,13 @@ void EeScheduler::run()
                 copyMainContextToRuntime();
                 publishIdleDebugContext();
                 publishSnapshot();
-                waitForEvent();
+                { // [tmp] r4b: host time blocked with no runnable thread
+                    const auto r4bW0 = std::chrono::steady_clock::now();
+                    waitForEvent();
+                    const long long wUs = r4bUs(r4bW0, std::chrono::steady_clock::now());
+                    r4bWaitUs += (unsigned long long)(wUs > 0 ? wUs : 0);
+                    ++r4bWaits;
+                }
                 continue;
             }
             if (next)
@@ -383,7 +451,15 @@ void EeScheduler::run()
             // thread is NOT in waitForEvent; something else holds it).
             const uint32_t r3nPC = context.pc; // [tmp] r3n: pre-call pc (post-call it is gone)
             const auto r3nStart = std::chrono::steady_clock::now();
+            const auto r4bC0 = std::chrono::steady_clock::now(); // [tmp] r4b
             function(m_rdram, &context, &m_runtime);
+            const long long r4bCUs = r4bUs(r4bC0, std::chrono::steady_clock::now()); // [tmp] r4b
+            r4bCallUs += (unsigned long long)(r4bCUs > 0 ? r4bCUs : 0); // [tmp] r4b
+            ++r4bCalls;                                                 // [tmp] r4b
+            if ((unsigned long long)r4bCUs > r4bCallMax)               // [tmp] r4b
+                r4bCallMax = (unsigned long long)r4bCUs;
+            if (r4bCUs > 200)                                          // [tmp] r4c
+                r4cPcUs[r3nPC] += (unsigned long long)r4bCUs;
             m_guestExecuting.store(false, std::memory_order_release);
             m_insideInterrupt = false;
             if (r3nTraceEnabled() && g_vifLogFrame >= 4700 && g_vifLogFrame <= 5800)
@@ -2117,6 +2193,7 @@ void EeScheduler::processEvent(const EeEvent &event)
         requestStop();
         break;
     case EeEventType::VBlankStart:
+        m_r4aVblanks.fetch_add(1, std::memory_order_relaxed); // [tmp] r4a
         // [tmp] r3k: virtual-clock lag probe (HALOGEN_R3K=1): wall us and the
         // EE-cycle gap since the previous vblank, capped at 200 lines.
         if (r3kVblankHostPaced())

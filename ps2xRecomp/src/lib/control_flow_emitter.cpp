@@ -177,7 +177,12 @@ namespace ps2recomp
         m_ss << fmt::format("{}ctx->pc = 0x{:X}u;\n", indent, target);
         if (target <= sourcePc && !isCallLikeEdge())
         {
-            m_ss << fmt::format("{}if (runtime->eeCheckpointDue()) {{\n", indent);
+            // Charge this pass through the code since the last checkpoint, so a
+            // loop advances EE time by roughly its own instruction count.
+            const uint64_t cycleCost =
+                m_gen.m_eeCyclesSinceCheckpoint == 0 ? 1 : m_gen.m_eeCyclesSinceCheckpoint;
+            m_gen.m_eeCyclesSinceCheckpoint = 0;
+            m_ss << fmt::format("{}if (runtime->eeCheckpointDue({}u)) {{\n", indent, cycleCost);
             m_ss << fmt::format("{}    return;\n", indent);
             m_ss << fmt::format("{}}}\n", indent);
         }

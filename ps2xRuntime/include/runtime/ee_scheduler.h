@@ -442,6 +442,7 @@ private:
     std::atomic<bool> m_guestExecuting{false};
     std::atomic<bool> m_stopRequested{false};
     std::atomic<bool> m_checkpointPending{false};
+    std::atomic<unsigned long long> m_r4aVblanks{0}; // [tmp] r4a
     uint32_t m_debugPublishCountdown = 0u;
 
     mutable std::mutex m_eventMutex;

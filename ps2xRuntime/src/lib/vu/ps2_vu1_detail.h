@@ -7,6 +7,7 @@ extern int g_tmpVuPcTraceN;
 extern int g_tmpVuWatchN;
 extern int g_tmpVuVfTraceN; // [tmp] r3z3 item 1: VF/ACC write trace budget
 extern uint32_t g_tmpVuMscalPC; // [tmp] r3g
+extern int g_tmpVuTraceOff; // [tmp] r4d: kill switch for all armed VU traces
 // [tmp] r3a item 1: defined in ps2_vu1_lower.cpp; also called from the VIF1 interpreter.
 void r3aWatch(const char *tag, uint32_t pc, uint64_t cyc, uint32_t addr, uint32_t w0);
 

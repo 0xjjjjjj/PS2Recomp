@@ -25,6 +25,10 @@ int g_tmpVuPcTraceN = 0; // [tmp] r3a item 1: bounded VU1 instruction-path trace
 int g_tmpVuWatchN = 40000; // [tmp] r3a item 1: VU-data write watch in block regions, armed from boot
 int g_tmpVuVfTraceN = 0; // [tmp] r3z3 item 1: bounded VF/ACC write trace, armed per-MSCAL
 uint32_t g_tmpVuMscalPC = 0; // [tmp] r3g: startPC of the current VU1 MSCAL run
+// [tmp] r4d (round 4 item 1): HALOGEN_VU_TRACE_OFF=1 silences every armed VU1 trace,
+// because in the char era those traces fire per executed VU instruction from inside
+// reloadDMA and were measured to dominate host wall time.
+int g_tmpVuTraceOff = std::getenv("HALOGEN_VU_TRACE_OFF") ? 1 : 0;
 
 #include <iostream>
 #include <stdexcept>
@@ -1492,8 +1496,8 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 
 namespace rcc2
 {
-constexpr uint32_t kFrameLo = 4500;
-constexpr uint32_t kFrameSpan = 1700; // per-frame rows for [4500, 6200)
+constexpr uint32_t kFrameLo = 1000; // [tmp] r4a (round 4 item 1): was 4500/1700,
+constexpr uint32_t kFrameSpan = 5200; // widened to profile the whole run's engine rate
 constexpr uint32_t kCallerWinLo = 5000;
 constexpr uint32_t kCallerWinHi = 6000; // caller window (charcreate)
 constexpr uint32_t kN = 16;
@@ -1557,6 +1561,13 @@ inline void note(uint32_t targetPc, uint32_t sourcePc)
 }
 
 } // namespace rcc2
+
+// [tmp] r4a (round 4 item 1): total calls of one RCC2 target, for the EE-clock
+// probe to derive cycles per engine frame.
+uint32_t Rcc2TargetTotal(uint32_t i)
+{
+    return i < rcc2::kN ? rcc2::g_counters[i].total : 0u;
+}
 
 uint32_t Rcc2CountN()
 {

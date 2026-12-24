@@ -82,7 +82,7 @@ static void r3aLsuTrace(uint32_t pc, uint64_t cyc, const char *op, uint32_t addr
         // [tmp] r3n: only trace block/tag-region LSU ops; [tmp] r3s: everything
         // while program 0x60 runs, to catch its input reads.
         return;
-    if (g_tmpVuLsuTraceN <= 0)
+    if (g_tmpVuTraceOff || g_tmpVuLsuTraceN <= 0)
         return;
     --g_tmpVuLsuTraceN;
     // [tmp] r3z10: stamp the MSCAL entry so ops in the shared code image can be
@@ -145,7 +145,7 @@ void r3aWatch(const char *tag, uint32_t pc, uint64_t cyc, uint32_t addr, uint32_
         if (!(r3wFullW && g_tmpVuMscalPC == 0x220u)) // [tmp] r3y: all writes while char's 0x220 runs
             return;
     }
-    if (g_tmpVuWatchN <= 0)
+    if (g_tmpVuTraceOff || g_tmpVuWatchN <= 0)
         return;
     // [tmp] r3f: watch ALL regions (was block-only; content region blind spot)
     --g_tmpVuWatchN;

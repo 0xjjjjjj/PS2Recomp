@@ -71,6 +71,11 @@ namespace ps2recomp
         bool m_emitInstructionComments = true;
         RecompilerReporter *m_reporter = nullptr;
         std::string m_currentFunctionName;
+        // EE cycles charged since the last emitted checkpoint in the function
+        // being generated (round 4 item 1). FunctionEmitter counts one per
+        // translated instruction; ControlFlowEmitter reads it at a backward edge
+        // and resets it, so a loop charges about its own body length.
+        uint64_t m_eeCyclesSinceCheckpoint = 0;
 
         std::string translateInstruction(const Instruction &inst);
         std::string translateInstruction(const Instruction &inst, const MemoryAccessHint &memoryHint);

@@ -216,7 +216,7 @@ void VU1Interpreter::applyDest(float *dst, const float *result, uint8_t dest)
     // [tmp] r3z3 item 1: gated trace of every synchronous VF/ACC write, to
     // identify which program writes the huge-exponent residual state that the
     // char matrix program (0x60) inherits into VF1-4/ACC.
-    if (g_tmpVuVfTraceN > 0 && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
+    if (!g_tmpVuTraceOff && g_tmpVuVfTraceN > 0 && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
     {
         --g_tmpVuVfTraceN;
         int vreg = -1;
@@ -864,7 +864,7 @@ void VU1Interpreter::commitReadyPipelines()
             }
             std::memcpy(m_activeVuData + store.address, oldWords, sizeof(oldWords));
             if (((store.address >= 0x300u && store.address < 0x400u) || store.address >= 0x3f80u)
-                && g_vifLogFrame >= 4900) // [tmp] r3n: log stores as they land, char era only
+                && g_vifLogFrame >= 4900 && !g_tmpVuTraceOff) // [tmp] r3n: log stores as they land, char era only
                 std::cerr << "[tmp] r3m F u" << (m_unit == Unit::VU1 ? 1 : 0) << " f=" << g_vifLogFrame
                           << " cyc=" << m_cycle << " addr=0x" << std::hex << store.address
                           << " w=0x" << store.words[0] << std::dec << '\n';
@@ -877,7 +877,7 @@ void VU1Interpreter::commitReadyPipelines()
         if (!write.valid || write.readyCycle > m_cycle)
             continue;
         // [tmp] r3z3 item 1: deferred upper-op VF write trace (no pc here).
-        if (g_tmpVuVfTraceN > 0 && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
+        if (!g_tmpVuTraceOff && g_tmpVuVfTraceN > 0 && g_vifLogFrame >= 5000 && g_vifLogFrame < 5800)
         {
             --g_tmpVuVfTraceN;
             uint32_t vw[4] = {0, 0, 0, 0};
@@ -1958,7 +1958,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
             break;
 
         const DecodedInstructionPair decoded = getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc);
-        if (g_tmpVuPcTraceN > 0) // [tmp] r3a item 1: instruction-path trace
+        if (!g_tmpVuTraceOff && g_tmpVuPcTraceN > 0) // [tmp] r3a item 1: instruction-path trace
         {
             --g_tmpVuPcTraceN;
             // [tmp] r3z4 item 1: include the pair's two instruction words so an

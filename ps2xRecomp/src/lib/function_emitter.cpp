@@ -99,6 +99,13 @@ namespace ps2recomp
             ss << "        default: break;\n";
             ss << "    }\n\n";
         }
+        // Round 4 item 1: the EE clock used to advance by a flat 8 cycles per
+        // dispatch, so emulated time ran ~19x slower than real code and every
+        // cycle-gated event (VBLANK, DMAC completion, INTC) arrived late. Charge
+        // the function's own instruction count on entry instead (about one cycle
+        // per instruction); backward edges charge their body length again.
+        cg.m_eeCyclesSinceCheckpoint = 0;
+        ss << "    runtime->eeCharge(" << instructions.size() << "u);\n";
         ss << "    ctx->pc = 0x" << std::hex << function.start << "u;\n"
            << std::dec;
         ss << "\n";
@@ -109,6 +116,7 @@ namespace ps2recomp
         {
             const Instruction &inst = instructions[i];
             lastInstructionWasControlFlow = inst.hasDelaySlot;
+            ++cg.m_eeCyclesSinceCheckpoint;
 
             if (internalTargets.contains(inst.address))
             {
