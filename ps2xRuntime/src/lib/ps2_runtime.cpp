@@ -1873,6 +1873,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
     // animation functions in the char-load window. $a0-$a3 are the low 32 bits of
     // ctx->r[4..7]. Tells us whether matMul's huge outputs come from huge inputs
     // (upstream garbage) or from sane inputs (recompiled FPU bug).
+#if AGRESSIVE_LOGS
     {
         const int f48 = ps2_log::trace_current_frame();
         static int r3z48Lines = 0;
@@ -1908,6 +1909,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
             r3z48Lines++;
         }
     }
+#endif // AGRESSIVE_LOGS (r3z48)
 
     // Every inter-function transfer is also a deterministic EE safe point.
     // Backward edges inside generated functions use eeCheckpointDue(), while
@@ -2847,6 +2849,14 @@ void PS2Runtime::postEeEvent(EeEvent event)
 bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
 {
     return m_eeScheduler->checkpointDue(cycles);
+}
+
+void PS2Runtime::eeCharge(uint32_t cycles) noexcept
+{
+    if (m_eeScheduler != nullptr)
+    {
+        m_eeScheduler->chargeCycles(cycles);
+    }
 }
 
 

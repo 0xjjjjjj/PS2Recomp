@@ -101,6 +101,25 @@ namespace
         }
     }
 
+// [tmp] r5j item 2 (round 3): MMIO stores to GS privileged registers bypass the
+// GIF register path entirely (writeRegisterUnlocked never sees them); A23 proved
+// DISPFB flips ride this path. Log every such write in the charcreate window so
+// the full register-write stream (incl. extdata/extwrite usage) is visible.
+static void r5jLogGsPrivWrite(uint32_t address, uint64_t value)
+{
+    static const char *env = std::getenv("HALOGEN_R5J");
+    if (!env || env[0] != '1')
+        return;
+    static int r5jLines = 0;
+    const int f = g_vifLogFrame;
+    if (f >= 4800 && f <= 6200 && r5jLines < 4000)
+    {
+        ++r5jLines;
+        std::cerr << "[tmp] r5j MMIO f=" << f << " addr=0x" << std::hex
+                  << address << " val=0x" << value << std::dec << std::endl;
+    }
+}
+
     constexpr uint32_t kGsCsrRegOffset = 0x1000u;
 
     // Atomically apply a 32-bit write to one half (off=0 low dword, off=4 high
@@ -1013,6 +1032,7 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
         }
         else if (uint64_t *reg = gsRegPtr(gs_regs, address))
         {
+            r5jLogGsPrivWrite(address, ((uint64_t)value << (off * 8))); // [tmp] r5j
             uint64_t mask = 0xFFFFFFFFULL << (off * 8);
             uint64_t newVal = (*reg & ~mask) | ((uint64_t)value << (off * 8));
             *reg = newVal;
@@ -1072,6 +1092,7 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
         }
         else if (uint64_t *reg = gsRegPtr(gs_regs, address))
         {
+            r5jLogGsPrivWrite(address, value); // [tmp] r5j
             *reg = value;
         }
         return;
@@ -1229,6 +1250,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
         }
         else if (uint64_t *reg = gsRegPtr(gs_regs, address))
         {
+            r5jLogGsPrivWrite(address, ((uint64_t)value << (off * 8u))); // [tmp] r5j
             const uint64_t mask = 0xFFFFFFFFull << (off * 8u);
             *reg = (*reg & ~mask) | (static_cast<uint64_t>(value) << (off * 8u));
         }
@@ -2413,6 +2435,37 @@ void PS2Memory::flushMaskedPath3Packets(bool drainImmediately)
 
 void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool drainImmediately, bool path2DirectHl)
 {
+    // [tmp] r5h item 2 A21 (2026-12-23): per-frame GIF submission census by path
+    // (Path1=VU1 XGKICK, Path2=VIF1, Path3=DMA chunks). A1's TRXDIR scan could not
+    // see Path3 at all; this settles whether a DMA->GS copy rides post-transition.
+    {
+        static int r5hFrame = -1;
+        static uint64_t r5hBytes[4] = {0, 0, 0, 0};
+        static uint64_t r5hCnt[4] = {0, 0, 0, 0};
+        const int f = g_vifLogFrame;
+        if (f >= 4900 && f <= 5600)
+        {
+            if (f != r5hFrame)
+            {
+                for (int p = 0; p < 4; ++p)
+                    if (r5hCnt[p])
+                        std::cerr << "[tmp] R5H f=" << r5hFrame << " path=" << p
+                                  << " n=" << r5hCnt[p] << " bytes=" << r5hBytes[p]
+                                  << std::endl;
+                for (int p = 0; p < 4; ++p)
+                {
+                    r5hCnt[p] = 0;
+                    r5hBytes[p] = 0;
+                }
+                r5hFrame = f;
+            }
+            int pi = static_cast<int>(pathId);
+            if (pi < 0 || pi > 3)
+                pi = 3;
+            ++r5hCnt[pi];
+            r5hBytes[pi] += sizeBytes;
+        }
+    }
     if (!data || sizeBytes < 16)
         return;
 

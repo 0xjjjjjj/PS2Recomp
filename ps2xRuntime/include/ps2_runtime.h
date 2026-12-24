@@ -245,11 +245,27 @@ inline void ps2TraceGuestWrite(uint8_t *rdram,
                                const char *op,
                                const R5900Context *ctx)
 {
+    // [tmp] r3y (round 3 item 3): single-address store watch for the vblank
+    // gate byte at 0x486a64 ($gp-0xf8c), HALOGEN_R3Y=1, capped at 200 lines.
+    if (guestAddr == 0x486a64u)
+    {
+        static const bool r3yOn = std::getenv("HALOGEN_R3Y") != nullptr;
+        static unsigned long long r3yLines = 0;
+        if (r3yOn && r3yLines < 200)
+        {
+            ++r3yLines;
+            std::cerr << "[tmp] r3y WR guestAddr=0x486a64 size=" << size
+                      << " valueLo=" << std::hex << static_cast<uint32_t>(valueLo)
+                      << " pc=" << (ctx != nullptr ? static_cast<uint64_t>(ctx->pc) : 0u)
+                      << std::dec << std::endl;
+        }
+    }
     // [tmp] r3z46: huge-float watchpoint over the game data heap (rdram
     // 0x300000..0x390000), gated to the char-load window. r3z45 showed matMul's
     // copy block freezing per-record huge words into the record slot at ~f4697;
     // this names every guest store/read of such words so the garbage can be
     // followed from its source to its consumer.
+#if AGRESSIVE_LOGS
     const int f = ps2_log::trace_current_frame();
     // [tmp] r3z49: heap window keeps the exp filter; the active-stack window
     // (where matMul's sane-looking vector buffer lives) logs EVERY store in a
@@ -278,6 +294,9 @@ inline void ps2TraceGuestWrite(uint8_t *rdram,
             std::cerr << " hi=" << wHi;
         std::cerr << std::dec << '\n' << std::flush;
     }
+#else
+    (void)rdram; (void)guestAddr; (void)size; (void)valueLo; (void)valueHi; (void)op; (void)ctx;
+#endif
 }
 
 inline void ps2TraceGuestRead(uint8_t *rdram,
@@ -287,6 +306,7 @@ inline void ps2TraceGuestRead(uint8_t *rdram,
                               const R5900Context *ctx)
 {
     (void)rdram;
+#if AGRESSIVE_LOGS
     // [tmp] r3z46: read-side companion to the write watch above.
     const int f = ps2_log::trace_current_frame();
     if (f < 4550 || f > 4710)
@@ -304,6 +324,9 @@ inline void ps2TraceGuestRead(uint8_t *rdram,
             std::cerr << " hi=" << wHi;
         std::cerr << std::dec << '\n' << std::flush;
     }
+#else
+    (void)rdram; (void)guestAddr; (void)size; (void)value; (void)ctx;
+#endif
 }
 
 inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
@@ -460,6 +483,9 @@ public:
     const EeScheduler &eeScheduler() const;
     void postEeEvent(EeEvent event);
     bool eeCheckpointDue(uint32_t cycles = 32u) noexcept;
+    // Charges the EE clock for a counted run of guest instructions (round 4 item 1:
+    // the recompiler emits one call per recompiled function with its instruction count).
+    void eeCharge(uint32_t cycles) noexcept;
     [[noreturn]] void eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc);
 
     struct EeExitHandlerRegistration

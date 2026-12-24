@@ -1,6 +1,11 @@
 #include "Common.h"
 #include "Sync.h"
 #include "runtime/ee_scheduler.h"
+#include <map>
+#include <chrono>
+#include <cstdlib>
+
+extern int g_vifLogFrame; // [tmp] r3j window gate
 
 namespace ps2_syscalls
 {
@@ -19,6 +24,56 @@ namespace ps2_syscalls
             return result;
         }
 
+        // [tmp] r3w (round 3 item 3): which semas the game waits on vs signals.
+        struct R3wCounts
+        {
+            std::map<int, unsigned long long> waits;
+            std::map<int, unsigned long long> signals;
+            unsigned long long events = 0;
+            const bool enabled = []() { return std::getenv("HALOGEN_R3W") != nullptr; }();
+            void record(bool isWait, int id)
+            {
+                if (!enabled)
+                    return;
+                (isWait ? waits : signals)[id]++;
+                if (++events % 8192u == 0u)
+                    dump();
+            }
+            void dump() const
+            {
+                std::cerr << "[tmp] r3w HIST waits=";
+                for (const auto &kv : waits)
+                    std::cerr << kv.first << ":" << kv.second << " ";
+                std::cerr << " signals=";
+                for (const auto &kv : signals)
+                    std::cerr << kv.first << ":" << kv.second << " ";
+                std::cerr << std::endl;
+            }
+        };
+        R3wCounts r3wCounts;
+
+        // [tmp] r3j (round 3 item 3): timestamped sema wait/signal timeline,
+        // HALOGEN_R3J=1, capped. Pairs with the IRQ timeline and RCC2 rows to
+        // show which sema blocks the engine and who signals it, when.
+        struct R3jSemas
+        {
+            const bool enabled = []() { return std::getenv("HALOGEN_R3J") != nullptr; }();
+            unsigned long long n = 0;
+            void record(const char *what, int id)
+            {
+                // [tmp] r3j: window-gated like the IRQ timeline (an ungated cap
+                // was exhausted by boot in run item3a4).
+                if (!enabled || n >= 8000u || g_vifLogFrame < 4700 || g_vifLogFrame > 5800)
+                    return;
+                ++n;
+                const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch())
+                                    .count();
+                std::cerr << "[tmp] r3j SEMA " << what << " id=" << id << " us=" << us << std::endl;
+            }
+        };
+        R3jSemas r3jSemas;
+
         void deleteSemaphoreImpl(uint8_t *rdram,
                                  R5900Context *ctx,
                                  PS2Runtime *runtime,
@@ -36,6 +91,8 @@ namespace ps2_syscalls
                                  bool interruptSafe)
         {
             EeScheduler &ee = scheduler(rdram, ctx, runtime);
+            r3wCounts.record(false, static_cast<int>(getRegU32(ctx, 4))); // [tmp] r3w
+            r3jSemas.record("signal", static_cast<int>(getRegU32(ctx, 4))); // [tmp] r3j
             const int result = ee.signalSemaphore(static_cast<int>(getRegU32(ctx, 4)), interruptSafe);
             setReturnS32(ctx, result);
             ee.transferIfRequested(interruptSafe);
@@ -114,6 +171,8 @@ namespace ps2_syscalls
             setReturnS32(ctx, static_cast<int>(getRegU32(ctx, 4)));
             return;
         }
+        r3wCounts.record(true, static_cast<int>(getRegU32(ctx, 4))); // [tmp] r3w
+        r3jSemas.record("wait", static_cast<int>(getRegU32(ctx, 4))); // [tmp] r3j
         scheduler(rdram, ctx, runtime).waitSemaphore(static_cast<int>(getRegU32(ctx, 4)));
     }
 

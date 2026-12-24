@@ -5,10 +5,15 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <stdexcept>
+
+extern int g_vifLogFrame; // [tmp] r3j window gate (defined in ps2_runtime.cpp / halogen src)
 
 namespace
 {
@@ -36,6 +41,60 @@ namespace
     constexpr auto kVBlankDuration = std::chrono::microseconds(500);
     constexpr uint64_t kAlarmTickMicroseconds = 64u;
     constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
+
+    // [tmp] r3i: interrupt-delivery probe for round 3 item 2 (HALOGEN_R3I=1).
+    bool r3iTraceEnabled()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R3I") != nullptr;
+        return enabled;
+    }
+
+    // [tmp] r3j: timestamped IRQ timeline probe (HALOGEN_R3J=1).
+    bool r3jTraceEnabled()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R3J") != nullptr;
+        return enabled;
+    }
+
+    // [tmp] r3q: thread block/wake reason logging (HALOGEN_R3Q=1).
+    bool r3qTraceEnabled()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R3Q") != nullptr;
+        return enabled;
+    }
+
+    // [tmp] r3n: slow-dispatch meter (HALOGEN_R3N=1).
+    bool r3nTraceEnabled()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R3N") != nullptr;
+        return enabled;
+    }
+
+    // [tmp] r3m: waitForEvent timing probe (HALOGEN_R3M=1).
+    bool r3mTraceEnabled()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R3M") != nullptr;
+        return enabled;
+    }
+
+    // [tmp] r3l: idle wall-clock charging experiment (HALOGEN_R3L=1).
+    bool r3lIdleChargeEnabled()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R3L") != nullptr;
+        return enabled;
+    }
+
+    // [tmp] r3k (round 3 item 3 A5): host-paced vblank experiment. The vblank
+    // chain's cycle deadlines only come due when m_eeCycle advances, and the
+    // virtual clock lags wall time ~19x while the engine blocks on semas
+    // (run item3a4b: 3.1 vblank/s instead of 60). With HALOGEN_R3K=1,
+    // VBlankStart/VBlankEnd events are processed at their host deadline even
+    // when their cycle deadline is in the future.
+    bool r3kVblankHostPaced()
+    {
+        static const bool enabled = std::getenv("HALOGEN_R3K") != nullptr;
+        return enabled;
+    }
 
     constexpr uint64_t microsecondsToEeCycles(uint64_t microseconds)
     {
@@ -158,10 +217,19 @@ void EeScheduler::run()
 {
     assertExecutor();
     m_running.store(true, std::memory_order_release);
+    // [tmp] r3k: localize the run item3a5 stall (host-paced vblank froze
+    // m_eeCycle at 0): capped progress prints.
+    if (r3kVblankHostPaced())
+        std::cerr << "[tmp] r3k RUN enter" << std::endl;
+    int r3kIdlePrints = 0;
+    int r3kRunPrints = 0;
 
     while (!m_stopRequested.load(std::memory_order_acquire))
     {
         processPendingEvents();
+        if (r3kVblankHostPaced() && r3kRunPrints < 20 && (++r3kRunPrints % 4) == 0)
+            std::cerr << "[tmp] r3k LOOP cur=" << m_currentThreadId
+                      << " cyc=" << m_eeCycle << std::endl;
         if (m_stopRequested.load(std::memory_order_acquire))
         {
             break;
@@ -172,6 +240,11 @@ void EeScheduler::run()
             GuestThread *next = selectReady();
             if (!next && m_pendingInvocations.empty())
             {
+                if (r3kVblankHostPaced() && r3kIdlePrints < 5)
+                {
+                    ++r3kIdlePrints;
+                    std::cerr << "[tmp] r3k IDLE cyc=" << m_eeCycle << std::endl;
+                }
                 copyMainContextToRuntime();
                 publishIdleDebugContext();
                 publishSnapshot();
@@ -303,9 +376,32 @@ void EeScheduler::run()
         {
             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
             m_guestExecuting.store(true, std::memory_order_release);
+            // [tmp] r3n (round 3 item 3 A8): per-dispatch wall-time meter. Any
+            // guest call over 5 ms is printed with its pc, window-gated to
+            // guest frames 4700-5800, capped 300 - names whatever eats the
+            // ~0.32 s between vblanks during the crawl (run item3a7: the EE
+            // thread is NOT in waitForEvent; something else holds it).
+            const uint32_t r3nPC = context.pc; // [tmp] r3n: pre-call pc (post-call it is gone)
+            const auto r3nStart = std::chrono::steady_clock::now();
             function(m_rdram, &context, &m_runtime);
             m_guestExecuting.store(false, std::memory_order_release);
             m_insideInterrupt = false;
+            if (r3nTraceEnabled() && g_vifLogFrame >= 4700 && g_vifLogFrame <= 5800)
+            {
+                const long long r3nUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                            std::chrono::steady_clock::now() - r3nStart).count();
+                if (r3nUs > 1000)
+                {
+                    static unsigned long long r3nN = 0;
+                    if (r3nN < 2000u)
+                    {
+                        ++r3nN;
+                        std::cerr << "[tmp] r3n SLOW us=" << r3nUs << " pc=0x" << std::hex
+                                  << r3nPC << std::dec << " thread=" << running->id
+                                  << std::endl;
+                    }
+                }
+            }
         }
         catch (const EeDispatcherTransfer &)
         {
@@ -403,6 +499,19 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
 {
     advanceGuestCycles(cycles);
     flushIopCycles();
+}
+
+// Charge for guest work the recompiler already counted (round 4 item 1).
+// Unlike accountCycles() this never forces an IOP flush: checkpointDue() does
+// that once enough EE time has piled up, and generated code charges on every
+// function entry.
+void EeScheduler::chargeCycles(uint32_t cycles) noexcept
+{
+    advanceGuestCycles(cycles);
+    if (m_iopPendingEeCycles >= kIopBatchEeCycles)
+    {
+        flushIopCycles();
+    }
 }
 
 void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
@@ -1227,6 +1336,12 @@ int EeScheduler::addIrqHandler(bool dmac,
     }
     int &head = dmac ? m_dmacHeadOrder : m_intcHeadOrder;
     int &tail = dmac ? m_dmacTailOrder : m_intcTailOrder;
+    if (r3iTraceEnabled())
+    {
+        std::cerr << "[tmp] r3i ADD " << (dmac ? "DMAC" : "INTC") << " id=" << id
+                  << " cause=" << cause << " handler=" << std::hex << handler << std::dec
+                  << " append=" << append << "\n";
+    }
     handlers.emplace(id,
                      EeIrqHandler{id,
                                   cause,
@@ -1285,6 +1400,34 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
 {
     assertExecutor();
     const uint32_t mask = dmac ? m_enabledDmacMask : m_enabledIntcMask;
+    if (r3iTraceEnabled())
+    {
+        // [tmp] r3i counters: first hit then every 512th, per channel+cause.
+        static std::map<std::pair<bool, uint32_t>, uint64_t> r3iCounts;
+        uint64_t &count = r3iCounts[{dmac, cause}];
+        ++count;
+        if (count == 1u || (count % 512u) == 0u)
+        {
+            std::cerr << "[tmp] r3i DISPATCH " << (dmac ? "DMAC" : "INTC") << " cause=" << cause
+                      << " n=" << count << " mask=" << std::hex << mask << std::dec << "\n";
+        }
+    }
+    // [tmp] r3j (round 3 item 3): timestamped IRQ-dispatch timeline,
+    // HALOGEN_R3J=1, guest-frame window 4700-5800 (ungated cap was exhausted
+    // by boot IRQs in run item3a4), capped 8000.
+    if (r3jTraceEnabled() && g_vifLogFrame >= 4700 && g_vifLogFrame <= 5800)
+    {
+        static unsigned long long r3jN = 0;
+        if (r3jN < 8000u)
+        {
+            ++r3jN;
+            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+            std::cerr << "[tmp] r3j IRQ us=" << us << " dmac=" << (dmac ? 1 : 0)
+                      << " cause=" << cause << " mask=" << std::hex << mask << std::dec << "\n";
+        }
+    }
     if (cause < 32u && (mask & (1u << cause)) == 0u)
     {
         return;
@@ -1302,6 +1445,23 @@ void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
     }
     std::sort(matching.begin(), matching.end(), [](const EeIrqHandler &left, const EeIrqHandler &right)
               { return left.order < right.order; });
+    if (r3iTraceEnabled())
+    {
+        // [tmp] r3i: one line per dispatch site; empty matches counted separately.
+        static std::map<std::pair<bool, uint32_t>, uint64_t> r3iQueueCounts;
+        uint64_t &count = r3iQueueCounts[{dmac, cause}];
+        ++count;
+        if (count == 1u || (count % 512u) == 0u)
+        {
+            std::cerr << "[tmp] r3i QUEUE " << (dmac ? "DMAC" : "INTC") << " cause=" << cause
+                      << " n=" << matching.size() << " total=" << count;
+            for (const EeIrqHandler &handler : matching)
+            {
+                std::cerr << " h=" << std::hex << handler.handler << std::dec;
+            }
+            std::cerr << "\n";
+        }
+    }
     for (const EeIrqHandler &handler : matching)
     {
         GuestInvocation invocation{};
@@ -1715,6 +1875,28 @@ void EeScheduler::blockCurrent(EeWaitState wait)
 {
     GuestThread *self = currentThread();
     assert(self != nullptr);
+    // [tmp] r3q (round 3 item 3 A12): log every thread block with its wait
+    // reason/payload and every wake with its result, window-gated to guest
+    // frames >= 4400 (the freeze under r3o starts ~f4500), capped 500. This
+    // is the wait-reason logging item 3 A3 planned and never ran.
+    if (r3qTraceEnabled() && g_vifLogFrame >= 4400)
+    {
+        static unsigned long long r3qN = 0;
+        if (r3qN < 500u)
+        {
+            ++r3qN;
+            int detail = -1;
+            if (wait.reason == EeWaitReason::Semaphore)
+                detail = static_cast<int>(std::get<EeSemaphoreWait>(wait.payload).id);
+            else if (wait.reason == EeWaitReason::EventFlag)
+                detail = static_cast<int>(std::get<EeEventFlagWait>(wait.payload).id);
+            else if (wait.reason == EeWaitReason::VSync)
+                detail = static_cast<int>(std::get<EeVSyncWait>(wait.payload).fixedResult);
+            std::cerr << "[tmp] r3q BLOCK th=" << self->id << " pc=0x" << std::hex
+                      << self->context.pc << " reason=" << static_cast<int>(wait.reason)
+                      << " detail=" << detail << std::dec << std::endl;
+        }
+    }
     self->wait = std::move(wait);
     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
     m_currentThreadId = 0;
@@ -1724,6 +1906,17 @@ void EeScheduler::blockCurrent(EeWaitState wait)
 
 void EeScheduler::makeReady(GuestThread &item, int result, bool interruptSafe)
 {
+    // [tmp] r3q: wake-side counterpart (only for threads that were waiting).
+    if (r3qTraceEnabled() && g_vifLogFrame >= 4400 && item.status == EeThreadStatus::Waiting)
+    {
+        static unsigned long long r3qWN = 0;
+        if (r3qWN < 500u)
+        {
+            ++r3qWN;
+            std::cerr << "[tmp] r3q WAKE th=" << item.id << " result=" << result
+                      << " pc=0x" << std::hex << item.context.pc << std::dec << std::endl;
+        }
+    }
     auto completion = std::move(item.wait.completion);
     item.wait = {};
     setReturnS32(&item.activeContext(), result);
@@ -1813,9 +2006,17 @@ void EeScheduler::processDueDeadlines()
         {
             std::unique_lock lock(m_eventMutex);
             const auto now = std::chrono::steady_clock::now();
+            const bool hostPacedVblank = r3kVblankHostPaced();
             for (const ScheduledEvent &item : m_deadlines)
             {
-                if (item.deadlineCycle <= m_eeCycle &&
+                // [tmp] r3k: vblank events count as due at their host deadline
+                // regardless of the lagging virtual clock.
+                const bool itemDue = hostPacedVblank &&
+                                         (item.event.type == EeEventType::VBlankStart ||
+                                          item.event.type == EeEventType::VBlankEnd)
+                                         ? true
+                                         : item.deadlineCycle <= m_eeCycle;
+                if (itemDue &&
                     (pacingDeadline == std::chrono::steady_clock::time_point{} ||
                      item.hostDeadline < pacingDeadline))
                 {
@@ -1843,9 +2044,13 @@ void EeScheduler::processDueDeadlines()
 
             const auto pacedNow = std::chrono::steady_clock::now();
             auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(),
-                                              [this, pacedNow](const ScheduledEvent &item)
-                                              { return item.deadlineCycle <= m_eeCycle &&
-                                                       item.hostDeadline <= pacedNow; });
+                                              [this, pacedNow, hostPacedVblank](const ScheduledEvent &item)
+                                              { return (hostPacedVblank &&
+                                                            (item.event.type == EeEventType::VBlankStart ||
+                                                             item.event.type == EeEventType::VBlankEnd))
+                                                           ? item.hostDeadline <= pacedNow
+                                                           : item.deadlineCycle <= m_eeCycle &&
+                                                                 item.hostDeadline <= pacedNow; });
             due.insert(due.end(),
                        std::make_move_iterator(m_deadlines.begin()),
                        std::make_move_iterator(firstFuture));
@@ -1893,6 +2098,14 @@ void EeScheduler::processDueDeadlines()
             }
             processEvent(scheduled.event);
         }
+        // [tmp] r3k: with host-paced vblanks there is always something due one
+        // period later, so the drain loop would never return and run() would
+        // never dispatch the guest (run item3a5 stall). Yield to the guest
+        // between batches; run() re-enters processPendingEvents itself.
+        if (r3kVblankHostPaced())
+        {
+            break;
+        }
     }
 }
 
@@ -1904,6 +2117,27 @@ void EeScheduler::processEvent(const EeEvent &event)
         requestStop();
         break;
     case EeEventType::VBlankStart:
+        // [tmp] r3k: virtual-clock lag probe (HALOGEN_R3K=1): wall us and the
+        // EE-cycle gap since the previous vblank, capped at 200 lines.
+        if (r3kVblankHostPaced())
+        {
+            static unsigned long long r3kN = 0;
+            if (r3kN < 200u)
+            {
+                ++r3kN;
+                static uint64_t r3kLastCycle = 0;
+                static bool r3kFirst = true;
+                const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch())
+                                    .count();
+                std::cerr << "[tmp] r3k VB us=" << us << " cycle=" << m_eeCycle;
+                if (!r3kFirst)
+                    std::cerr << " dcycle=" << (m_eeCycle - r3kLastCycle);
+                r3kLastCycle = m_eeCycle;
+                r3kFirst = false;
+                std::cerr << std::endl;
+            }
+        }
         ++m_vsyncTick;
         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
         if ((m_vsyncTick & 1u) != 0u)
@@ -2086,10 +2320,48 @@ void EeScheduler::waitForEvent()
         }
     }
 
+    const auto r3mStart = std::chrono::steady_clock::now();
     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
                                                { return !m_events.empty() ||
                                                         m_stopRequested.load(std::memory_order_acquire); });
-    if (!signaled)
+    // [tmp] r3m (round 3 item 3 A7): where does the EE thread spend wall time
+    // during the crawl? One line per waitForEvent call, window-gated to guest
+    // frames 4700-5800 via g_vifLogFrame, capped 600. Shows the next event's
+    // type/deadlines and how long the wait actually took.
+    if (r3mTraceEnabled() && g_vifLogFrame >= 4700 && g_vifLogFrame <= 5800)
+    {
+        static unsigned long long r3mN = 0;
+        if (r3mN < 600u)
+        {
+            ++r3mN;
+            const auto r3mEnd = std::chrono::steady_clock::now();
+            const long long us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                     r3mEnd - r3mStart).count();
+            const long long hostMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         hostDeadline - r3mStart).count();
+            int nextType = -1;
+            uint64_t nextCyc = 0;
+            if (!m_deadlines.empty())
+            {
+                const auto nx = std::min_element(
+                    m_deadlines.begin(), m_deadlines.end(),
+                    [](const ScheduledEvent &a, const ScheduledEvent &b)
+                    { return a.deadlineCycle < b.deadlineCycle; });
+                nextType = static_cast<int>(nx->event.type);
+                nextCyc = nx->deadlineCycle;
+            }
+            std::cerr << "[tmp] r3m WAIT us=" << us << " hostMs=" << hostMs
+                      << " sig=" << (signaled ? 1 : 0) << " cyc=" << m_eeCycle
+                      << " nextCyc=" << nextCyc << " type=" << nextType << std::endl;
+        }
+    }
+    // [tmp] r3l (round 3 item 3 A6): charge idle wall time to the virtual EE
+    // clock on EVERY wake, not only on timeout. Early wakes (external postEvent
+    // from IOP/DMA paths) skipped the charge, so while the engine blocked on
+    // semas m_eeCycle lagged wall time ~19x and vblank events (gated on
+    // deadlineCycle <= m_eeCycle) fired at 3 Hz instead of 60 (run item3a4b).
+    // Gated by HALOGEN_R3L=1 for the experiment.
+    if (!signaled || r3lIdleChargeEnabled())
     {
         const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
         lock.unlock();

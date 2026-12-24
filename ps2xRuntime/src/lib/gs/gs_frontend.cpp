@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "runtime/gs/gs_frontend.h"
 
 // [tmp] item 4 (2026-12-19): host presentation frame for the GS viewport log;
@@ -9,6 +10,7 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 #include <atomic>
 #include <algorithm>
 #include <deque>
+#include <map>
 #include <vector>
 #include <cmath>
 #include <cstdio>
@@ -619,6 +621,26 @@ void GS::latchHostPresentationFrame()
     {
         std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
         recordPresentDebugEventUnlocked(displayFbp, sourceFbp, width, height, usedPreferred);
+    }
+    // [tmp] r3p: per-present surface probe for round 3 item 2 (HALOGEN_R3P=1):
+    // which page the display scan-out actually came from, and whether it moves.
+    if (std::getenv("HALOGEN_R3P") != nullptr)
+    {
+        static uint64_t r3pLast = ~0ull;
+        static uint64_t r3pCount = 0;
+        ++r3pCount;
+        const uint64_t sig = (static_cast<uint64_t>(displayFbp) << 40) ^
+                             (static_cast<uint64_t>(sourceFbp) << 20) ^
+                             (static_cast<uint64_t>(usedPreferred ? 1u : 0u)) ^
+                             (static_cast<uint64_t>(width) << 8) ^ height;
+        if (sig != r3pLast || (r3pCount % 256u) == 0u)
+        {
+            r3pLast = sig;
+            std::cerr << "[tmp] r3p PRESENT n=" << r3pCount
+                      << " dispFbp=" << displayFbp << " srcFbp=" << sourceFbp
+                      << " pref=" << usedPreferred << " wh=" << width << 'x' << height
+                      << " hasFrame=" << hasFrame << std::endl;
+        }
     }
 }
 
@@ -1448,6 +1470,25 @@ void GS::setIntcCauseCallback(std::function<void(uint32_t)> callback)
 
 void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
 {
+    // [tmp] r3s: FRAME/DISPFB register-write stream in the char window (round 3
+    // item 2): does the game ever write page 280/350 into a draw context or DISPFB
+    // per frame, and does it stick?
+    if (const char *r3sEnv = std::getenv("HALOGEN_R3S"))
+    {
+        static int r3sLines = 0;
+        const int f = g_vifLogFrame;
+        if (f >= 4900 && f <= 6200 && r3sLines < 2000 &&
+            (regAddr == GS_REG_FRAME_1 || regAddr == GS_REG_FRAME_2 ||
+             regAddr == 0x59 || regAddr == 0x5b))
+        {
+            ++r3sLines;
+            std::cerr << "[tmp] r3s REG f=" << f << " reg=0x" << std::hex
+                      << (unsigned)regAddr << " val=0x" << value << std::dec
+                      << " c0fbp=" << m_ctx[0].frame.fbp << " c1fbp=" << m_ctx[1].frame.fbp
+                      << std::endl;
+        }
+        (void)r3sEnv;
+    }
     // [tmp] item 4 (2026-12-19): viewport snapshots during character creation
     {
         static const int kSnapFrames[3] = {5001, 5400, 5799};
@@ -2042,6 +2083,117 @@ void GS::vertexKick(bool drawing)
     if (drawing && m_backend)
     {
         GSPrimitiveBatch batch = buildDrawBatch(needed);
+        // [tmp] r5c item 2 A17/A19 (2026-12-23): per-frame draw-destination
+        // histogram (HALOGEN_R3R=1, decimal-only prints) + r5e per-prim bbox of
+        // page-targeted draws + r5f near-miss copy-sprite detector.
+        if (const char *r3rEnv = std::getenv("HALOGEN_R3R"))
+        {
+            struct R5E { uint64_t n = 0; int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
+            static int r5cFrame = -1;
+            static std::map<long long, std::pair<uint64_t, uint64_t>> r5cHist;
+            static std::map<long long, R5E> r5ePage;
+            static std::map<int, int> r5gBig;
+            const int f = g_vifLogFrame;
+            if (f >= 4000 && f <= 5600)
+            {
+                if (f != r5cFrame)
+                {
+                    for (const auto &kv : r5cHist)
+                        std::cerr << "[tmp] R5C f=" << r5cFrame
+                                  << " fbp=" << (kv.first / 1048576)
+                                  << " fbw=" << ((kv.first / 64) % 16384)
+                                  << " psm=" << (kv.first % 64)
+                                  << " draws=" << kv.second.first
+                                  << " vtx=" << kv.second.second << std::endl;
+                    for (const auto &kv : r5ePage)
+                        std::cerr << "[tmp] R5E f=" << r5cFrame
+                                  << " prim=" << (kv.first >> 21)
+                                  << " tbp=" << (kv.first & ((1 << 21) - 1))
+                                  << " n=" << kv.second.n
+                                  << " bbox=(" << kv.second.x0 << "," << kv.second.y0
+                                  << ")-(" << kv.second.x1 << "," << kv.second.y1
+                                  << ")" << std::endl;
+                    if (!r5gBig.empty())
+                    {
+                        int tot = 0;
+                        for (const auto &kv : r5gBig) tot += kv.second;
+                        std::cerr << "[tmp] R5G f=" << r5cFrame << " bigSprites=" << tot
+                                  << " distinct=" << r5gBig.size() << std::endl;
+                        r5gBig.clear();
+                    }
+                    r5cHist.clear();
+                    r5ePage.clear();
+                    r5cFrame = f;
+                }
+                const GSContext &c = batch.state.context;
+                const long long key = (long long)c.frame.fbp * 1048576 +
+                                      (long long)c.frame.fbw * 64 +
+                                      (long long)c.frame.psm;
+                auto &slot = r5cHist[key];
+                slot.first += 1;
+                slot.second += batch.vertexCount;
+                if (c.frame.fbp == 280 || c.frame.fbp == 350)
+                {
+                    int vx0 = 1 << 30, vy0 = 1 << 30, vx1 = -(1 << 30), vy1 = -(1 << 30);
+                    for (uint32_t v = 0; v < batch.vertexCount && v < 4u; ++v)
+                    {
+                        const int vx = static_cast<int>(batch.vertices[v].x) -
+                                       (c.xyoffset.ofx >> 4);
+                        const int vy = static_cast<int>(batch.vertices[v].y) -
+                                       (c.xyoffset.ofy >> 4);
+                        vx0 = std::min(vx0, vx);
+                        vy0 = std::min(vy0, vy);
+                        vx1 = std::max(vx1, vx);
+                        vy1 = std::max(vy1, vy);
+                    }
+                    auto &ps = r5ePage[(static_cast<long long>(batch.state.prim.type) << 21) |
+                                       (c.tex0.tbp0 & ((1 << 21) - 1))];
+                    if (ps.n == 0u)
+                    {
+                        ps.x0 = vx0; ps.y0 = vy0; ps.x1 = vx1; ps.y1 = vy1;
+                    }
+                    else
+                    {
+                        ps.x0 = std::min(ps.x0, vx0);
+                        ps.y0 = std::min(ps.y0, vy0);
+                        ps.x1 = std::max(ps.x1, vx1);
+                        ps.y1 = std::max(ps.y1, vy1);
+                    }
+                    ps.n += 1;
+                }
+                if (batch.state.prim.type == GS_PRIM_SPRITE && batch.vertexCount >= 2u)
+                {
+                    static int r5fLines = 0;
+                    bool r5gWin = (f >= 4900 && f <= 5600);
+                    int sx0 = 1 << 30, sy0 = 1 << 30, sx1 = -(1 << 30), sy1 = -(1 << 30);
+                    for (uint32_t v = 0; v < batch.vertexCount && v < 4u; ++v)
+                    {
+                        const int vx = static_cast<int>(batch.vertices[v].x) -
+                                       (c.xyoffset.ofx >> 4);
+                        const int vy = static_cast<int>(batch.vertices[v].y) -
+                                       (c.xyoffset.ofy >> 4);
+                        sx0 = std::min(sx0, vx);
+                        sy0 = std::min(sy0, vy);
+                        sx1 = std::max(sx1, vx);
+                        sy1 = std::max(sy1, vy);
+                    }
+                    const bool r5gBigOne = (sx1 - sx0 >= 300 || sy1 - sy0 >= 200);
+                    if (r5gWin && r5gBigOne) ++r5gBig[static_cast<int>(c.frame.fbp)];
+                    if (r5gWin && r5gBigOne && r5fLines < 400)
+                    {
+                        ++r5fLines;
+                        std::cerr << "[tmp] R5F f=" << f
+                                  << " fbp=" << c.frame.fbp << " fbw=" << c.frame.fbw
+                                  << " tbp=" << c.tex0.tbp0
+                                  << " alpha=" << (c.alpha & 0xFFu)
+                                  << " fix=" << ((c.alpha >> 32) & 0xFFu)
+                                  << " bbox=(" << sx0 << "," << sy0 << ")-("
+                                  << sx1 << "," << sy1 << ")" << std::endl;
+                    }
+                }
+            }
+            (void)r3rEnv;
+        }
         updatePreferredDisplaySourceForDraw(batch);
         m_backend->Submit(batch);
         recordDrawDebugEventUnlocked(needed);

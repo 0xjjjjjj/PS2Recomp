@@ -18,6 +18,7 @@
 #endif
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <thread>
 #include <cmath>
 #include <cstdio>
@@ -3800,6 +3801,59 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     const_cast<GSCpuBackend *>(this)->FlushPendingUnlocked(FlushReason::Transfer);
+    // [tmp] r5a item 2 A16 (2026-12-23): image-transfer destination probe. The
+    // live-phase display-page writer is the unprobed carrier (NEXT LEAD); log
+    // every upload's destination page in f4000-5600 and flag writes whose
+    // BITBLTBUF.dbp is a DISPFB page (0x118=280 / 0x15e=350 this build).
+    {
+        extern int g_vifLogFrame;
+        static int r5aLogged = 0;
+        static int r5aFrame = -1;
+        static int r5aAll = 0;
+        static int r5aPage = 0;
+        static std::map<uint32_t, std::pair<uint64_t, uint64_t>> r5aDbp; // [tmp] r5i A22
+        const int r5f = g_vifLogFrame;
+        if (r5f >= 1500 && r5f <= 5600)
+        {
+            if (r5f != r5aFrame)
+            {
+                if (r5aFrame >= 1500 && (r5aAll || r5aPage))
+                    std::cerr << "[tmp] R5A fs f=" << r5aFrame
+                              << " all=" << r5aAll << " page=" << r5aPage << std::endl;
+                for (const auto &kv : r5aDbp) // [tmp] r5i A22
+                    if (r5aFrame >= 4900 && r5aFrame <= 5600)
+                        std::cerr << "[tmp] R5I f=" << r5aFrame << " dbp=" << kv.first
+                                  << " n=" << kv.second.first << " bytes=" << kv.second.second
+                                  << std::endl;
+                r5aDbp.clear();
+                r5aFrame = r5f;
+                r5aAll = 0;
+                r5aPage = 0;
+            }
+            { // [tmp] r5i A22: destination-page histogram of image uploads
+                auto &slot = r5aDbp[m_transfer.bitbltbuf.dbp];
+                slot.first += 1;
+                slot.second += sizeBytes;
+            }
+            ++r5aAll;
+            const uint32_t r5dbp = m_transfer.bitbltbuf.dbp;
+            if (r5dbp == 0x118 || r5dbp == 0x15e)
+            {
+                ++r5aPage;
+                if (r5aLogged < 300)
+                {
+                    ++r5aLogged;
+                    std::cerr << "[tmp] R5A IMG f=" << r5f
+                              << " dbp=0x" << std::hex << r5dbp << std::dec
+                              << " size=" << sizeBytes
+                              << " dsax=" << m_transfer.trxpos.dsax
+                              << " dsay=" << m_transfer.trxpos.dsay
+                              << " dpsm=" << (int)m_transfer.bitbltbuf.dpsm
+                              << " dir=" << m_transferState.direction << std::endl;
+                }
+            }
+        }
+    }
     if (!data || sizeBytes == 0u || !m_vram || m_transferState.direction != 0u)
         return;
     if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
