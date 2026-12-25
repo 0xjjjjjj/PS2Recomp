@@ -336,6 +336,16 @@ namespace ps2_syscalls
         event.mode = mode;
         event.result = 0;
         pushSifRpcDebugEvent(event);
+        // [tmp] r5s20: RPC visibility probe for the audio item.
+        {
+            static int bindLogCount = 0;
+            if (bindLogCount < 32)
+            {
+                std::fprintf(stderr, "[tmp][BindRpc] id=0x%08x client=0x%08x server=%s\n",
+                             rpcId, clientPtr, serverPtr ? "found" : "NULL");
+                ++bindLogCount;
+            }
+        }
         setReturnS32(ctx, 0);
     }
 
@@ -544,6 +554,45 @@ namespace ps2_syscalls
             request.endParameter = endParameter;
 
             iopResult = PS2IopTransport::handleRpc(runtime, rdram, ctx, request);
+            // [tmp] r5s20: RPC visibility probe for the audio item.
+            {
+                struct PairCount { int sid = 0; int func = 0; int n = 0; };
+                static std::vector<PairCount> pairs;
+                static int callLogTotal = 0;
+                ++callLogTotal;
+                PairCount *pc = nullptr;
+                for (auto &e : pairs)
+                {
+                    if (e.sid == static_cast<int>(request.sid) && e.func == static_cast<int>(request.function))
+                    {
+                        pc = &e;
+                        break;
+                    }
+                }
+                if (!pc)
+                {
+                    if (pairs.size() < 256)
+                    {
+                        pairs.push_back({static_cast<int>(request.sid), static_cast<int>(request.function), 0});
+                        pc = &pairs.back();
+                    }
+                }
+                bool log = false;
+                if (pc)
+                {
+                    ++pc->n;
+                    log = pc->n <= 3;
+                }
+                log = log || (callLogTotal % 2000 == 0);
+                if (log)
+                {
+                    std::fprintf(stderr, "[tmp][CallRpc] sid=0x%08x func=%d mode=0x%x send=0x%08x/%u recv=0x%08x/%u handled=%d guestFunc=0x%08x total=%d\n",
+                                 request.sid, static_cast<int>(request.function), request.mode,
+                                 request.send.address, request.send.size,
+                                 request.receive.address, request.receive.size,
+                                 static_cast<int>(iopResult.handled), iopResult.guestFunction, callLogTotal);
+                }
+            }
 
             if (iopResult.signalNowaitCompletion &&
                 (mode & kSifRpcModeNowait) != 0u)
@@ -974,6 +1023,125 @@ namespace ps2_syscalls
         uint32_t packetAddr = getRegU32(ctx, 5);
         uint32_t packetSize = getRegU32(ctx, 6);
         uint32_t srcExtra = getRegU32(ctx, 7);
+
+        // SIF RPC: guest sceSifCallRpc (e.g. a game's own LIBSD client) builds a
+        // 0x40-byte packet and sends it with cid 0x8000000A instead of using the
+        // SifCallRpc syscall. Packet layout (from CoN guest disasm, 0x2d8270):
+        //   +0x14 self, +0x1c client, +0x20 rpcNum, +0x24 sendSize,
+        //   +0x28 recvBuf, +0x2c recvSize, +0x30 (endFunc != 0), +0x34 client->server.
+        // Deliver through the same IOP transport SifCallRpc uses. Delivery is
+        // synchronous, so signal the client's completion semaphore afterwards;
+        // the guest then WaitSema's it (non-blocking in headless builds).
+        if (cid == 0x8000000Au && packetAddr != 0u && packetSize >= 0x30u)
+        {
+            uint8_t *packet = getMemPtr(rdram, packetAddr);
+            if (packet)
+            {
+                const auto rd32 = [&](uint32_t offset)
+                {
+                    return *reinterpret_cast<const uint32_t *>(packet + offset);
+                };
+                const uint32_t clientPtr = rd32(0x1c);
+                const uint32_t rpcNum = rd32(0x20);
+                const uint32_t sendSize = rd32(0x24);
+                const uint32_t recvBuf = rd32(0x28);
+                const uint32_t recvSize = rd32(0x2c);
+
+                auto *client = reinterpret_cast<t_SifRpcClientData *>(getMemPtr(rdram, clientPtr));
+                uint32_t sid = 0u;
+                {
+                    std::lock_guard<std::mutex> lock(g_rpc_mutex);
+                    const auto clientIt = g_rpc_clients.find(clientPtr);
+                    if (clientIt != g_rpc_clients.end())
+                    {
+                        sid = clientIt->second.sid;
+                    }
+                }
+
+                ps2x::iop::RpcRequest request{};
+                request.clientAddress = clientPtr;
+                request.serverAddress = client ? client->server : 0u;
+                request.serverBuffer = client ? client->buf : 0u;
+                request.sid = sid;
+                request.function = rpcNum;
+                request.mode = client ? client->hdr.mode : 0u;
+                request.send = {srcExtra, sendSize};
+                request.receive = {recvBuf, recvSize};
+                request.endFunction = client ? client->end_function : 0u;
+                request.endParameter = client ? client->end_param : 0u;
+
+                const ps2x::iop::RpcResult iopResult =
+                    PS2IopTransport::handleRpc(runtime, rdram, ctx, request);
+
+                // [tmp] r5s20: RPC delivery probe for the audio item (capped).
+                {
+                    static int sendCmdLogCount = 0;
+                    if (sendCmdLogCount < 20000)
+                    {
+                        std::fprintf(stderr,
+                                     "[tmp][SendCmd] sid=0x%08x func=0x%x client=0x%08x send=0x%08x/%u recv=0x%08x/%u handled=%d guestFunc=0x%08x\n",
+                                     sid, rpcNum, clientPtr, srcExtra, sendSize,
+                                     recvBuf, recvSize, static_cast<int>(iopResult.handled),
+                                     iopResult.guestFunction);
+                        ++sendCmdLogCount;
+                    }
+                    // [tmp] r5s20: guest libsd RPC packet pool busy count (CoN queue 0x8E0440).
+                    {
+                        static int rpcPoolLogCount = 0;
+                        if (rpcPoolLogCount < 20000)
+                        {
+                            uint8_t *queue = getMemPtr(rdram, 0x8E0440u);
+                            if (queue != nullptr)
+                            {
+                                const uint32_t qCount = *reinterpret_cast<const uint32_t *>(queue + 0x08u);
+                                const uint32_t qPoolRaw = *reinterpret_cast<const uint32_t *>(queue + 0x04u);
+                                uint8_t *pool = getMemPtr(rdram, qPoolRaw);
+                                int busy = 0;
+                                if (pool != nullptr && qCount != 0u && qCount <= 64u)
+                                {
+                                    for (uint32_t i = 0; i < qCount; ++i)
+                                    {
+                                        const uint32_t flags = *reinterpret_cast<const uint32_t *>(pool + i * 0x40u + 0x10u);
+                                        busy += (flags & 1u) != 0u ? 1 : 0;
+                                    }
+                                }
+                                std::fprintf(stderr, "[tmp][RpcPool] count=%u pool=0x%08x busy=%d\n",
+                                             qCount, qPoolRaw, busy);
+                                ++rpcPoolLogCount;
+                            }
+                        }
+                    }
+                }
+
+                if ((iopResult.signalCompletion || iopResult.signalNowaitCompletion) && client)
+                {
+                    const uint32_t semaId = static_cast<uint32_t>(client->hdr.sema_id);
+                    if (semaId != 0u && semaId != 0xFFFFFFFFu && semaId <= 0xFFFFu)
+                    {
+                        (void)signalRpcCompletionSema(runtime, semaId);
+                    }
+                }
+                // Mirror the packet-side completion of CoN libsd's _request_end
+                // (0x2d7c08): on real hardware the IOP response comes back as a SIF
+                // command that signals the client sema, optionally calls the end
+                // function and frees the packet (_sceRpcFreePacket 0x2d7b78: clear
+                // the busy bit at packet+0x10, zero packet+0x18, then client->pkt).
+                // Delivery here is synchronous, so free inline; otherwise every call
+                // leaks one pool packet and _sceRpcGetPacket (0x2d7ad0) runs dry
+                // after `count` RPCs (32 in CoN), silently killing all later RPCs.
+                {
+                    uint32_t *pktFlags = reinterpret_cast<uint32_t *>(packet + 0x10u);
+                    *pktFlags &= ~1u;
+                    *reinterpret_cast<uint32_t *>(packet + 0x18u) = 0u;
+                    if (client != nullptr)
+                        client->hdr.pkt_addr = 0u;
+                }
+
+
+                setReturnS32(ctx, 1);
+                return;
+            }
+        }
 
         uint32_t sp = getRegU32(ctx, 29);
         uint32_t destExtra = 0;

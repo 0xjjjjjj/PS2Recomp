@@ -497,7 +497,8 @@ namespace ps2_stubs
     void sceSifGetSreg(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t reg = getRegU32(ctx, 4);
-        uint32_t value = 0u;
+        // Unset SREGs report "ready": SIF commands complete synchronously in this emulation, so the ack a guest libsd init poll (CoN sceSifInitRpc/sceSifMInitRpc) waits for never arrives asynchronously; stored sceSifSetSreg values still win.
+        uint32_t value = 1u;
         {
             std::lock_guard<std::mutex> lock(g_sifCmdStateMutex);
             auto it = g_sifSregs.find(reg);

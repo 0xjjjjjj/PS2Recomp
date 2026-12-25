@@ -1,6 +1,9 @@
 #include "Common.h"
 #include "Audio.h"
 
+#include <cstdio>
+#include <unordered_map>  // [tmp] r5s20
+
 namespace ps2_stubs
 {
     namespace
@@ -189,6 +192,19 @@ namespace ps2_stubs
             (void)cmdArg0;
             (void)cmdArg1;
             returnValue = 0u;
+        }
+        else
+        {
+            // [tmp] r5s20: surface LIBSD commands the state machine does not know,
+            // so a play-mode run shows what the game really asks for.
+            static std::unordered_map<uint32_t, int> unseen;
+            int &count = unseen[cmd];
+            ++count;
+            if (count <= 3)
+            {
+                std::fprintf(stderr, "[tmp][r5s20] sceSdRemote unhandled cmd=0x%04x core=%u a2=0x%08x a3=0x%08x arg4=0x%08x arg5=0x%08x arg6=0x%08x n=%d\n",
+                             cmd, core, cmdArg0, cmdArg1, arg4, arg5, arg6, count);
+            }
         }
 
         setReturnU32(ctx, returnValue);

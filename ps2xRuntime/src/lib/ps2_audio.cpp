@@ -1,6 +1,7 @@
 #include "runtime/ps2_audio.h"
 #include "runtime/ps2_memory.h"
 #include "ps2_host_backend.h"
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -147,6 +148,16 @@ void PS2AudioBackend::onSoundCommand(uint32_t sid, uint32_t rpcNum,
                                      const uint8_t *sendBuf, uint32_t sendSize,
                                      uint8_t *recvBuf, uint32_t recvSize)
 {
+    // [tmp] r5s20: arrival probe for the audio item (HLE libsd route).
+    {
+        static int cmdLogCount = 0;
+        if (cmdLogCount < 32)
+        {
+            std::fprintf(stderr, "[tmp][onSoundCommand] sid=0x%08x rpc=%u send=%u recv=%u\n",
+                         sid, rpcNum, sendSize, recvSize);
+            ++cmdLogCount;
+        }
+    }
     if (sid != 0x80000701u)
         return;
 

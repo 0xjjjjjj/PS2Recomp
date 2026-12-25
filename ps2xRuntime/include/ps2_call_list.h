@@ -518,10 +518,6 @@
     X(sceSSyn_SetPortMaxPoly)                 \
     X(sceSSyn_SetPortVolume)                  \
     X(sceSSyn_SetTvaEnvMode)                  \
-    X(sceSdCallBack)                          \
-    X(sceSdRemote)                            \
-    X(sceSdRemoteInit)                        \
-    X(sceSdTransToIOP)                        \
     X(sceSetBrokenLink)                       \
     X(sceSetPtm)                              \
     X(sceSifAddCmdHandler)                    \
@@ -543,7 +539,6 @@
     X(sceSifGetSreg)                          \
     X(sceSifInitCmd)                          \
     X(sceSifInitIopHeap)                      \
-    X(sceSifInitRpc)                          \
     X(sceSifIsAliveIop)                       \
     X(sceSifLoadElf)                          \
     X(sceSifLoadElfPart)                      \

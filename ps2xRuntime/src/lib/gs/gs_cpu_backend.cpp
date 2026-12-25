@@ -19,6 +19,8 @@
 #include <condition_variable>
 #include <functional>
 #include <map>
+#include <mutex>
+#include <sstream>
 #include <thread>
 #include <cmath>
 #include <cstdio>
@@ -2277,9 +2279,160 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch, const uint32_t *
         AddRasterStats(stats);
 }
 
+// [tmp] r5s14 (item 14): frame-stamp accessor from gs_frontend (a weak default
+// symbol gets inlined away by LTO, so use a regular extern instead).
+uint32_t gsLastVifLogFrame();
+
 void GSCpuBackend::DrawPrimitiveRows(const GSPrimitiveBatch &batch, const RasterContext &raster)
 {
     const GSDrawState &state = batch.state;
+    const auto &ctx = state.context;
+    // [tmp] r5s14 (item 14): env-gated draw logger for one screen rectangle.
+    // HALOGEN_R5S14_RECT="x0,y0,x1,y1" in post-offset pixels; logs every draw
+    // whose vertex bbox intersects it, capped at 800 lines. Observation only.
+    const char *const r5s14 = std::getenv("HALOGEN_R5S14_RECT");
+    if (r5s14)
+    {
+        static int rx[4];
+        static bool on = [r5s14] {
+            int v[4] = {0, 0, -1, -1};
+            if (std::sscanf(r5s14, "%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3]) == 4)
+            {
+                rx[0] = v[0]; rx[1] = v[1]; rx[2] = v[2]; rx[3] = v[3];
+                return true;
+            }
+            return false;
+        }();
+        static const bool triOnly = std::getenv("HALOGEN_R5S14_TRI") != nullptr;
+        static const uint32_t minFrame = [] {
+            const char *m = std::getenv("HALOGEN_R5S14_MINF");
+            return m ? static_cast<uint32_t>(std::strtoul(m, nullptr, 10)) : 0u;
+        }();
+        static std::atomic<uint32_t> hits{0};
+        const bool frameOk = minFrame == 0u || gsLastVifLogFrame() >= minFrame;
+        if (frameOk && on &&
+            (!triOnly || (state.prim.type >= GS_PRIM_TRIANGLE && state.prim.type <= GS_PRIM_TRIFAN)) &&
+            (!triOnly || ctx.frame.fbp == 0u) && hits.fetch_add(1u) < 4000000u)
+        {
+            float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+            for (uint8_t i = 0; i < batch.vertexCount; ++i)
+            {
+                const GSVertex &vv = batch.vertices[i];
+                minx = std::min(minx, vv.x); maxx = std::max(maxx, vv.x);
+                miny = std::min(miny, vv.y); maxy = std::max(maxy, vv.y);
+            }
+            if (maxx >= rx[0] && minx <= rx[2] && maxy >= rx[1] && miny <= rx[3])
+            {
+                const auto &t0 = ctx.tex0;
+                std::ostringstream rec;
+                rec << "frame=" << gsLastVifLogFrame()
+                    << " [tmp] r5s14 hit bbox=(" << minx << "," << miny << ")-(" << maxx << "," << maxy
+                          << ") type=" << static_cast<uint32_t>(state.prim.type)
+                          << " tme=" << static_cast<uint32_t>(state.prim.tme)
+                          << " fst=" << static_cast<uint32_t>(state.prim.fst)
+                          << " ctxt=" << static_cast<uint32_t>(state.prim.ctxt)
+                          << " fbp=" << ctx.frame.fbp << " fbw=" << ctx.frame.fbw
+                          << " fpsm=0x" << std::hex << static_cast<uint32_t>(ctx.frame.psm) << std::dec
+                          << " tbp0=" << t0.tbp0 << " tbw=" << static_cast<uint32_t>(t0.tbw)
+                          << " tpsm=0x" << std::hex << static_cast<uint32_t>(t0.psm) << std::dec
+                          << " tw=" << static_cast<uint32_t>(t0.tw) << " th=" << static_cast<uint32_t>(t0.th)
+                          << " tfx=" << static_cast<uint32_t>(t0.tfx) << " tcc=" << static_cast<uint32_t>(t0.tcc)
+                          << " cbp=" << t0.cbp << " cpsm=0x" << std::hex << static_cast<uint32_t>(t0.cpsm) << std::dec
+                          << " csm=" << static_cast<uint32_t>(t0.csm) << " csa=" << static_cast<uint32_t>(t0.csa)
+                          << " linf=" << static_cast<uint32_t>(state.linearFilter)
+                          << " clamp=0x" << std::hex << ctx.clamp << std::dec
+                          // [tmp] r5s14 A4: offset in pixels so bboxes map to display px.
+                          << " ofx=" << (ctx.xyoffset.ofx >> 4)
+                          << " ofy=" << (ctx.xyoffset.ofy >> 4);
+                // [tmp] r5s14 A6 (item 14): sample the runtime's own texels for the pages
+                // listed in HALOGEN_R5S14_SAMP (comma-separated tbp0 values), so offline
+                // comparisons use real PSM/CLUT/wrap semantics instead of guessed decoders.
+                if (const char *const samp = std::getenv("HALOGEN_R5S14_SAMP"))
+                {
+                    static uint32_t sampPages[16];
+                    static int nSamp = [samp] {
+                        int n = 0;
+                        const char *q = samp;
+                        while (*q && n < 16)
+                        {
+                            char *e = nullptr;
+                            const long x = std::strtol(q, &e, 10);
+                            if (e == q) break;
+                            sampPages[n++] = static_cast<uint32_t>(x);
+                            q = e;
+                            while (*q == ',') ++q;
+                        }
+                        return n;
+                    }();
+                    bool want = false;
+                    for (int i = 0; i < nSamp; ++i)
+                        if (sampPages[i] == t0.tbp0) { want = true; break; }
+                    if (want && state.prim.tme)
+                    {
+                        const TextureSampler sampler = MakeTextureSampler(state, *raster.cache, raster.clut);
+                        for (uint8_t i = 0; i < batch.vertexCount; ++i)
+                        {
+                            const GSVertex &vv = batch.vertices[i];
+                            const uint32_t tex = SampleTexture(sampler, vv.s, vv.t, vv.q, vv.u, vv.v);
+                            rec << " samp" << static_cast<int>(i) << "=("
+                                << (tex & 0xFFu) << "," << ((tex >> 8) & 0xFFu) << ","
+                                << ((tex >> 16) & 0xFFu) << "," << ((tex >> 24) & 0xFFu) << ")";
+                        }
+                    }
+                }
+                for (uint8_t i = 0; i < batch.vertexCount; ++i)
+                {
+                    const GSVertex &vv = batch.vertices[i];
+                    rec << " | v" << static_cast<int>(i) << "=(" << vv.x << "," << vv.y << ",z" << vv.z
+                              << " stq=" << vv.s << "," << vv.t << "," << vv.q
+                              << " uv=" << vv.u << "," << vv.v
+                              << " rgb=" << static_cast<uint32_t>(vv.r) << "," << static_cast<uint32_t>(vv.g)
+                              << "," << static_cast<uint32_t>(vv.b) << "," << static_cast<uint32_t>(vv.a) << ")";
+                }
+                // [tmp] r5s14: write each draw record atomically to a dedicated file.
+                // std::cerr is unit-buffered, so multi-write records are shredded by
+                // interleaving writers; build a string and write it once under a lock.
+                static std::mutex r5s14Mtx;
+                static FILE *r5s14Out = [] {
+                    const char *p = std::getenv("HALOGEN_R5S14_OUT");
+                    return std::fopen(p && *p ? p : "/tmp/r5s14_draws.log", "w");
+                }();
+                if (r5s14Out)
+                {
+                    const std::string s = rec.str() + "\n";
+                    std::lock_guard<std::mutex> lk(r5s14Mtx);
+                    std::fwrite(s.data(), 1, s.size(), r5s14Out);
+                    std::fflush(r5s14Out);
+                }
+            }
+        }
+    }
+
+    // [tmp] r5s14 A6b (item 14): causal suppression - skip rasterizing draws whose tbp0 is
+    // listed in HALOGEN_R5S14_SKIP (comma-separated), to bisect which cluster paints the flat
+    // facets on the held Kelethin page. Logging above still records them.
+    const char *const skip = std::getenv("HALOGEN_R5S14_SKIP");
+    if (skip)
+    {
+        static uint32_t skipPages[16];
+        static int nSkip = [skip] {
+            int n = 0;
+            const char *q = skip;
+            while (*q && n < 16)
+            {
+                char *e = nullptr;
+                const long x = std::strtol(q, &e, 10);
+                if (e == q) break;
+                skipPages[n++] = static_cast<uint32_t>(x);
+                q = e;
+                while (*q == ',') ++q;
+            }
+            return n;
+        }();
+        for (int i = 0; i < nSkip; ++i)
+            if (skipPages[i] == ctx.tex0.tbp0) return;
+    }
+
     switch (state.prim.type)
     {
     case GS_PRIM_SPRITE:

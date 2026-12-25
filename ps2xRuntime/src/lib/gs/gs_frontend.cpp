@@ -4,6 +4,9 @@
 // [tmp] item 4 (2026-12-19): host presentation frame for the GS viewport log;
 // strong definition in src/main_headless_render.cpp.
 __attribute__((weak)) int g_vifLogFrame = 0;
+
+// [tmp] r5s14 (item 14): frame-stamp accessor for the halogen draw probe.
+uint32_t gsLastVifLogFrame() { return static_cast<uint32_t>(g_vifLogFrame); }
 #include "runtime/gs/gs_cpu_backend.h"
 #include "ps2_log.h"
 #include "runtime/ps2_memory.h"
@@ -1214,6 +1217,33 @@ void GS::uploadImageNativeUnlocked(uint64_t bitbltbuf,
     if (!data || sizeBytes == 0 || !m_backend)
         return;
 
+    // [tmp] r5s14b (item 14): log image uploads whose source/dest block is in
+    // the charcreate texture range, with a payload fingerprint, so the VRAM
+    // diff can be matched against the transfer stream (which page was supposed
+    // to arrive, and whether it did).
+    const char *const up = std::getenv("HALOGEN_R5S14_UPLOG");
+    if (up)
+    {
+        const uint32_t dbp = static_cast<uint32_t>((bitbltbuf >> 32) & 0x3FFFu);
+        const uint32_t sbp = static_cast<uint32_t>(bitbltbuf & 0x3FFFu);
+        if ((dbp >= 13600u && dbp <= 16200u) || (sbp >= 13600u && sbp <= 16200u))
+        {
+            char lb[192];
+            int lo = std::snprintf(lb, sizeof lb,
+                                   "[tmp] r5s14 UP f=%u dbp=%u sbp=%u dir=%u rrw=%u rrh=%u bytes=%u fp=",
+                                   g_vifLogFrame, dbp, sbp,
+                                   static_cast<unsigned>((trxpos >> 59) & 3u),
+                                   static_cast<unsigned>(trxreg & 0xFFFu),
+                                   static_cast<unsigned>((trxreg >> 32) & 0xFFFu), sizeBytes);
+            uint64_t acc = 0;
+            for (uint32_t k = 0; k < sizeBytes && k < 64u; ++k)
+                acc = acc * 131u + data[k];
+            lo += std::snprintf(lb + lo, sizeof lb - static_cast<size_t>(lo), "0x%016llx",
+                                static_cast<unsigned long long>(acc));
+            std::fprintf(stderr, "%s\n", lb);
+        }
+    }
+
     writeRegisterUnlocked(GS_REG_BITBLTBUF, bitbltbuf);
     writeRegisterUnlocked(GS_REG_TRXPOS, trxpos);
     writeRegisterUnlocked(GS_REG_TRXREG, trxreg);
@@ -2247,6 +2277,73 @@ void GS::vertexKick(bool drawing)
 
 void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
 {
+    // [tmp] r5s14b (item 14): same upload log as in uploadImageNativeUnlocked,
+    // at the common entry every image write passes through (the general packed
+    // GIF route does not go through the native fast path).
+    const char *const up = std::getenv("HALOGEN_R5S14_UPLOG");
+    if (up)
+    {
+        const uint32_t dbp = static_cast<uint32_t>((m_bitbltbuf.dbp) & 0x3FFFu);
+        const uint32_t sbp = static_cast<uint32_t>((m_bitbltbuf.sbp) & 0x3FFFu);
+        if ((dbp >= 13600u && dbp <= 16200u) || (sbp >= 13600u && sbp <= 16200u))
+        {
+            char lb[192];
+            int lo = std::snprintf(lb, sizeof lb,
+                                   "[tmp] r5s14 PIDB f=%u dbp=%u sbp=%u bytes=%u fp=",
+                                   g_vifLogFrame, dbp, sbp, sizeBytes);
+            uint64_t acc = 0;
+            for (uint32_t k = 0; k < sizeBytes && k < 64u; ++k)
+                acc = acc * 131u + data[k];
+            lo += std::snprintf(lb + lo, sizeof lb - static_cast<size_t>(lo), "0x%016llx",
+                                static_cast<unsigned long long>(acc));
+            std::fprintf(stderr, "%s\n", lb);
+        }
+    }
+    // [tmp] r5s14c (item 14 A8): dump full image payloads for a dbp list so
+    // the VRAM-diff fork (guest source vs GS write path) settles byte-for-byte.
+    // HALOGEN_R5S14_PAY="dbp,dbp,..." enables; one file per payload in f4900-5300.
+    const char *const pay = std::getenv("HALOGEN_R5S14_PAY");
+    if (pay)
+    {
+        static std::vector<uint32_t> r5cDbps;
+        static bool r5cInit = false;
+        if (!r5cInit)
+        {
+            r5cInit = true;
+            const char *q = pay;
+            while (*q)
+            {
+                r5cDbps.push_back(static_cast<uint32_t>(std::strtoul(q, const_cast<char **>(&q), 10)));
+                if (*q == ',') ++q;
+            }
+        }
+        const uint32_t dbp = static_cast<uint32_t>((m_bitbltbuf.dbp) & 0x3FFFu);
+        static int r5cSeq = 0;
+        bool want = false;
+        for (uint32_t d : r5cDbps) if (d == dbp) want = true;
+        if (want && sizeBytes >= 2048u && g_vifLogFrame >= 4900 && g_vifLogFrame <= 5300
+            && r5cSeq < 60)
+        {
+            uint64_t acc = 14695981039346656037ull;
+            for (uint32_t k = 0; k < sizeBytes; ++k)
+            {
+                acc ^= data[k];
+                acc *= 1099511628211ull;
+            }
+            char path[128];
+            std::snprintf(path, sizeof path, "/tmp/r14a8_pay/f%05u_dbp%u_%d.bin",
+                          g_vifLogFrame, dbp, r5cSeq);
+            if (FILE *pf = std::fopen(path, "wb"))
+            {
+                std::fwrite(data, 1, sizeBytes, pf);
+                std::fclose(pf);
+                ++r5cSeq;
+                std::fprintf(stderr, "[tmp] r5s14c PAY f=%u dbp=%u bytes=%u fnv=0x%016llx -> %s\n",
+                             g_vifLogFrame, dbp, sizeBytes,
+                             (unsigned long long)acc, path);
+            }
+        }
+    }
     if (m_backend)
         m_backend->UploadImage(data, sizeBytes);
 }

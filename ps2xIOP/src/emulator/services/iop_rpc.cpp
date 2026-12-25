@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -222,6 +223,16 @@ namespace ps2x::iop::detail
             server.queue = m_memory.read32(stackPointer + 24u);
             server.priority = m_kernel.currentPriority();
             m_servers[server.sid] = server;
+            // [tmp] r5s20: probe which SIDs the IOP modules register.
+            {
+                static int regLogCount = 0;
+                if (regLogCount < 64)
+                {
+                    std::fprintf(stderr, "[tmp][RegisterRpc] sid=0x%08x func=0x%08x serverData=0x%08x buffer=0x%08x\n",
+                                 server.sid, server.function, server.serverData, server.buffer);
+                    ++regLogCount;
+                }
+            }
             if (server.serverData != 0u)
             {
                 m_memory.write32(server.serverData + 0x20u, server.sid);
@@ -326,6 +337,32 @@ namespace ps2x::iop::detail
                 (void)m_host.writeGuest(request.receive.address, m_memory.ram().data() + physical, copySize);
                 if (copySize < request.receive.size)
                     (void)m_host.zeroGuest(request.receive.address + copySize, request.receive.size - copySize);
+            }
+        }
+
+        // [tmp] r5s20 audio item: dump RPC send/recv payloads (capped) to see
+        // what the game asks SDRDRV and what the emulated handler answers.
+        {
+            static int rpcDumpCount = 0;
+            if (rpcDumpCount < 20000)
+            {
+                uint8_t sendHead[16] = {};
+                uint8_t recvHead[16] = {};
+                const uint32_t sendDump = std::min<uint32_t>(request.send.size, sizeof(sendHead));
+                const uint32_t recvDump = std::min<uint32_t>(request.receive.size, sizeof(recvHead));
+                if (sendDump != 0u)
+                    (void)m_host.readGuest(request.send.address, sendHead, sendDump);
+                if (recvDump != 0u && request.receive.address != 0u)
+                    (void)m_host.readGuest(request.receive.address, recvHead, recvDump);
+                std::fprintf(stderr, "[tmp][RpcDump] sid=0x%08x func=0x%x sendSize=%u recvSize=%u send=",
+                             request.sid, request.function, request.send.size, request.receive.size);
+                for (uint32_t i = 0; i < sendDump; ++i)
+                    std::fprintf(stderr, "%02x", sendHead[i]);
+                std::fprintf(stderr, " recv=");
+                for (uint32_t i = 0; i < recvDump; ++i)
+                    std::fprintf(stderr, "%02x", recvHead[i]);
+                std::fprintf(stderr, "\n");
+                ++rpcDumpCount;
             }
         }
 
