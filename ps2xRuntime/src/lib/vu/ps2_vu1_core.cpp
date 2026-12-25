@@ -2121,6 +2121,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
             break;
         }
 
+        // An XGKICK waiting on an active kick would re-evaluate every hazard once per cycle
+        if (decoded.lowerUsage.pipeline == PipelineXgkick)
+            while (m_xgkick.active && m_cycle < budgetEnd)
+                advanceOneCycle();
         uint64_t readyCycle = calculatePairReadyCycle(decoded);
         while (readyCycle > m_cycle)
         {
