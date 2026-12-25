@@ -524,6 +524,15 @@ namespace ps2_stubs
 #else
         localtime_r(&now, &localTm);
 #endif
+        if (eeDeterministicMode())
+        {
+            // det mode: a fixed RTC (2004-03-01 12:00:00) so clock reads never vary between runs.
+            localTm = std::tm{};
+            localTm.tm_year = 104;
+            localTm.tm_mon = 2;
+            localTm.tm_mday = 1;
+            localTm.tm_hour = 12;
+        }
 
         // sceCdCLOCK format (BCD fields).
         clockData[0] = 0;

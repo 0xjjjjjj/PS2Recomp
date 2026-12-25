@@ -8,6 +8,7 @@
 #include "ps2x/iop/virtual_disc.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <ctime>
 #include <array>
 #include <cstring>
@@ -243,6 +244,15 @@ namespace ps2x::iop::detail
 #else
                 localtime_r(&now, &local);
 #endif
+                if (std::getenv("HALOGEN_DET") != nullptr)
+                {
+                    // det mode: same fixed RTC as the EE sceCdReadClock stub (2004-03-01 12:00:00).
+                    local = std::tm{};
+                    local.tm_year = 104;
+                    local.tm_mon = 2;
+                    local.tm_mday = 1;
+                    local.tm_hour = 12;
+                }
                 const auto bcd = [](int value)
                 { return static_cast<uint8_t>(((value / 10) << 4) | (value % 10)); };
                 const uint8_t clock[8] = {

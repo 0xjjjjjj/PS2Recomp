@@ -22,6 +22,11 @@ struct EeDispatcherTransfer final
 {
 };
 
+// Deterministic mode (HALOGEN_DET set): every scheduler deadline follows guest EE cycles only.
+bool eeDeterministicMode();
+// Host hook run on the EE thread at each VBlankStart (after vsyncTick advances); may block.
+extern void (*g_eeVblankHostHook)(uint64_t vsyncTick);
+
 enum class EeThreadStatus : uint8_t
 {
     Running,
