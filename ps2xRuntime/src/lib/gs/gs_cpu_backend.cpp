@@ -1718,6 +1718,10 @@ void GSCpuBackend::Reset()
 
 void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
 {
+    // [tmp] HALOGEN_GS_NORASTER=1 drops primitives only; registers, transfers and uploads still run
+    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") != nullptr;
+    if (noRaster)
+        return;
     if (!m_async)
     {
         SubmitNow(batch);
