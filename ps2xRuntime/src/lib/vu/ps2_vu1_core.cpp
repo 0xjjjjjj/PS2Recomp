@@ -1074,12 +1074,16 @@ void VU1Interpreter::progressXgkick()
                 m_xgkick.copiedBytes = 0u;
             }
         const uint32_t qwordOffset = m_xgkick.copiedBytes;
-        for (uint32_t i = 0; i < 16u; ++i)
-        {
+        const uint32_t source0 = (m_xgkick.sourceAddress + m_xgkick.streamBytes) % m_activeVuDataSize;
+        if (source0 + 16u <= m_activeVuDataSize)
+            std::memcpy(m_xgkick.packet.data() + qwordOffset, m_activeVuData + source0, 16u);
+        else
+            for (uint32_t i = 0; i < 16u; ++i)
+            {
                 const uint32_t source =
                     (m_xgkick.sourceAddress + m_xgkick.streamBytes + i) % m_activeVuDataSize;
-            m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
-        }
+                m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
+            }
         m_xgkick.copiedBytes += 16u;
             m_xgkick.streamBytes += 16u;
 
