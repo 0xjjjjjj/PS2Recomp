@@ -1,0 +1,10 @@
+#IncludeRegexLine: ^[ 	]*[#%][ 	]*(include|import)[ 	]*[<"]([^">]+)([">])
+
+#IncludeRegexScan: ^.*$
+
+#IncludeRegexComplain: ^$
+
+#IncludeRegexTransform: 
+
+/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src/foo.c
+

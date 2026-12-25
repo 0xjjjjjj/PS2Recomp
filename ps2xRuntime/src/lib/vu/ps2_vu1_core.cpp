@@ -116,7 +116,6 @@ void VU1Interpreter::resetScheduler()
     m_stopRequested = false;
     m_pendingHaltD = false;
     m_pendingHaltT = false;
-    m_codeUsesMacStatus = true; // [tmp] r5s13 conservative until a scan says otherwise
 }
 
 void VU1Interpreter::reset()
@@ -214,21 +213,6 @@ static const int g_tmpBrBackOff = [] {
     return (e && e[0] == '1') ? 0 : 1;
 }();
 
-// [tmp] r5s13 item 11: FMAC flag elision. MAC/STATUS are only read by the
-// lower ops FSEQ/FSAND/FSOR/FMEQ/FMAND/FMOR (opHi 0x14/0x16/0x17/0x18/0x1A/
-// 0x1B); branches read VI only. A code image without those ops can skip the
-// whole flag machinery. HALOGEN_VUFLAG=1 skips the sticky recompute and the
-// flag-pipeline push; =2 also skips the exact long-double result path (values
-// then come from normalizeResult, which clamps subnormals/inf the same way).
-static const int g_tmpFlagElide = [] {
-    const char *e = std::getenv("HALOGEN_VUFLAG");
-    return (e && e[0] == '1') ? 1 : (e && e[0] == '2') ? 2 : 0;
-}();
-static uint64_t g_tmpFlagElideSkips = 0;
-static uint64_t g_tmpFlagElideExactSkips = 0;
-static uint64_t g_tmpProgNoConsumers = 0;
-static uint64_t g_tmpProgWithConsumers = 0;
-static uint64_t g_tmpRebuilds = 0;
 
 int32_t VU1Interpreter::readBranchVi(uint8_t reg) const
 {
@@ -308,14 +292,6 @@ void VU1Interpreter::normalizeFmacResult(float *result, uint8_t dest,
             continue;
 
         long double exactResult = 0.0L;
-        if (!m_codeUsesMacStatus && g_tmpFlagElide >= 2)
-        { // [tmp] r5s13 item 11 stage 2: flags are dead, clamp from the float
-        // result instead of recomputing everything in long double.
-            uint32_t f = 0;
-            result[component] = normalizeResult(result[component], f);
-            ++g_tmpFlagElideExactSkips;
-            continue;
-        }
         if (calculateFmacExactResult(component, exactResult))
         {
             laneFlags[component] = normalizeFmacExactResult(result[component], exactResult);
@@ -656,10 +632,7 @@ void VU1Interpreter::applyFmacDest(float *dst, float *result, uint8_t dest)
 {
     uint8_t laneFlags[4]{};
     normalizeFmacResult(result, dest, laneFlags);
-    if (m_codeUsesMacStatus || g_tmpFlagElide == 0)
-        updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
-    else
-        ++g_tmpFlagElideSkips; // [tmp] r5s13 item 11
+    updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
     applyDest(dst, result, dest);
 }
 
@@ -667,10 +640,7 @@ void VU1Interpreter::applyFmacDestAcc(float *result, uint8_t dest)
 {
     uint8_t laneFlags[4]{};
     normalizeFmacResult(result, dest, laneFlags);
-    if (m_codeUsesMacStatus || g_tmpFlagElide == 0)
-        updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
-    else
-        ++g_tmpFlagElideSkips; // [tmp] r5s13 item 11
+    updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
     applyDestAcc(result, dest);
 }
 
@@ -1846,41 +1816,6 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
     const uint32_t pairCount = std::min<uint32_t>(codeSize / 8u, kMaxDecodedPairs);
     for (uint32_t i = 0; i < pairCount; ++i)
         m_decodedCodeCache[i] = decodeInstructionPair(vuCode, i * 8u);
-
-    { // [tmp] r5s13 item 11: scan the whole image (not just cached pairs) for
-    // MAC/STATUS consumers; an iBit pair carries an immediate in the lower word.
-        bool usesMac = false;
-        for (uint32_t off = 0; off + 8u <= codeSize && !usesMac; off += 8u)
-        {
-            uint32_t lo = 0, up = 0;
-            std::memcpy(&lo, vuCode + off, 4);
-            std::memcpy(&up, vuCode + off + 4u, 4);
-            if ((up & 0x80000000u) != 0u)
-                continue;
-            const uint32_t opHi = (lo >> 25) & 0x7Fu;
-            switch (opHi)
-            {
-            case 0x14: case 0x16: case 0x17:
-            case 0x18: case 0x1A: case 0x1B:
-                usesMac = true;
-                break;
-            default:
-                break;
-            }
-        }
-        m_codeUsesMacStatus = usesMac;
-        if (usesMac)
-            ++g_tmpProgWithConsumers;
-        else
-            ++g_tmpProgNoConsumers;
-        if ((++g_tmpRebuilds & 0x3FFu) == 0u)
-            std::fprintf(stderr,
-                        "[tmp] r5s13 progs noCons=%llu cons=%llu skips=%llu exactSkips=%llu\n",
-                        static_cast<unsigned long long>(g_tmpProgNoConsumers),
-                        static_cast<unsigned long long>(g_tmpProgWithConsumers),
-                        static_cast<unsigned long long>(g_tmpFlagElideSkips),
-                        static_cast<unsigned long long>(g_tmpFlagElideExactSkips));
-    }
 
     m_cachedVuCode = vuCode;
     m_cachedMemory = memory;

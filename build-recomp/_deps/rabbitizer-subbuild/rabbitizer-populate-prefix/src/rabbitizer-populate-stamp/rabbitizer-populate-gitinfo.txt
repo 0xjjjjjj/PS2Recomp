@@ -1,0 +1,15 @@
+# This is a generated file and its contents are an internal implementation detail.
+# The download step will be re-executed if anything in this file changes.
+# No other meaning or use of this file is supported.
+
+method=git
+command=/usr/bin/cmake;-P;/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/tmp/rabbitizer-populate-gitclone.cmake
+source_dir=/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-src
+work_dir=/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps
+repository=https://github.com/Decompollaborate/rabbitizer.git
+remote=origin
+init_submodules=TRUE
+recurse_submodules=--recursive
+submodules=
+CMP0097=NEW
+

@@ -1,0 +1,4 @@
+/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir
+/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir
+/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/edit_cache.dir
+/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/rebuild_cache.dir

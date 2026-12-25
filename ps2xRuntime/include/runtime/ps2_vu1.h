@@ -209,9 +209,6 @@ private:
     uint32_t m_cachedCodeSize = 0;
     uint64_t m_cachedCodeGeneration = 0;
     bool m_decodedCodeCacheValid = false;
-    // [tmp] r5s13 item 11: false while the live VU code image contains no
-    // instruction that reads MAC/STATUS, so FMAC flag bookkeeping is dead.
-    bool m_codeUsesMacStatus = true;
 
     std::array<FlagPipelineEntry, kMaxFlagEntries> m_flagPipeline{};
     ScalarPipelineEntry m_fdiv{};
