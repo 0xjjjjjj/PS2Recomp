@@ -48,8 +48,14 @@ void gsoLogPacket(int path, const uint8_t *d, uint32_t n)
                     std::memcpy(&a, d + pos + 8, 8);
                     const uint32_t addr = reg == 0xe ? (a & 0xff) : (reg == 6 ? 6u : 0xffu);
                     if (addr == 6 || addr == 7)
-                        std::fprintf(stderr, " T%u=%u/c%u/cld%u", addr - 5, (uint32_t)(v & 0x3fff),
-                                     (uint32_t)((v >> 37) & 0x3fff), (uint32_t)((v >> 61) & 7));
+                        std::fprintf(stderr, " T%u=%u/w%u/p%u/%ux%u/c%u/cp%u/cld%u", addr - 5, (uint32_t)(v & 0x3fff),
+                                     (uint32_t)((v >> 14) & 0x3f), (uint32_t)((v >> 20) & 0x3f),
+                                     1u << ((v >> 26) & 0xf), 1u << ((v >> 30) & 0xf),
+                                     (uint32_t)((v >> 37) & 0x3fff), (uint32_t)((v >> 51) & 0xf), (uint32_t)((v >> 61) & 7));
+                    else if (addr == 8 || addr == 9)
+                        std::fprintf(stderr, " C%u=%llx", addr - 7, (unsigned long long)v);
+                    else if (addr == 0x51)
+                        std::fprintf(stderr, " XY=%u,%u", (uint32_t)((v >> 32) & 0x7ff), (uint32_t)((v >> 48) & 0x7ff));
                     else if (addr == 0x50)
                         std::fprintf(stderr, " B=%u/w%u/p%u", (uint32_t)((v >> 32) & 0x3fff),
                                      (uint32_t)((v >> 48) & 0x3f), (uint32_t)((v >> 56) & 0x3f));
