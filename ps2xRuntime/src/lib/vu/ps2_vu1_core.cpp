@@ -193,6 +193,8 @@ static void tmpVuStatRecord(uint32_t pc, bool resumed, unsigned long long cyc, u
     g_tmpVuStatEngine0 = eng;
     g_tmpVuStatNext = g_vifLogFrame + g_tmpVuStatEvery;
 }
+// [tmp] HALOGEN_VU_NOFAST=1 turns off the three VU1 fast paths for in-game A/B timing
+static const bool g_tmpVuNoFast = std::getenv("HALOGEN_VU_NOFAST") != nullptr;
 static uint32_t g_tmpVuStatStartPc = 0; // [tmp] vustat: start PC of the last execute()
 static bool g_tmpVuStatResumed = false; // [tmp] vustat: current run() came from resume()
 
@@ -910,7 +912,7 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
 
 void VU1Interpreter::commitReadyPipelines()
 {
-    if (m_cycle < m_commitMinReady)
+    if (m_cycle < m_commitMinReady && !g_tmpVuNoFast)
         return;
     for (FlagPipelineEntry &entry : m_flagPipeline)
     {
@@ -1026,6 +1028,8 @@ void VU1Interpreter::commitReadyPipelines()
         write = {};
     }
 
+    if (g_tmpVuNoFast)
+        return;
     uint64_t minReady = std::numeric_limits<uint64_t>::max();
     for (const FlagPipelineEntry &e : m_flagPipeline)
         if (e.valid) minReady = std::min(minReady, e.readyCycle);
@@ -1075,7 +1079,7 @@ void VU1Interpreter::progressXgkick()
             }
         const uint32_t qwordOffset = m_xgkick.copiedBytes;
         const uint32_t source0 = (m_xgkick.sourceAddress + m_xgkick.streamBytes) % m_activeVuDataSize;
-        if (source0 + 16u <= m_activeVuDataSize)
+        if (source0 + 16u <= m_activeVuDataSize && !g_tmpVuNoFast)
             std::memcpy(m_xgkick.packet.data() + qwordOffset, m_activeVuData + source0, 16u);
         else
             for (uint32_t i = 0; i < 16u; ++i)
@@ -2122,7 +2126,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         }
 
         // An XGKICK waiting on an active kick would re-evaluate every hazard once per cycle
-        if (decoded.lowerUsage.pipeline == PipelineXgkick)
+        if (decoded.lowerUsage.pipeline == PipelineXgkick && !g_tmpVuNoFast)
             while (m_xgkick.active && m_cycle < budgetEnd)
                 advanceOneCycle();
         uint64_t readyCycle = calculatePairReadyCycle(decoded);
