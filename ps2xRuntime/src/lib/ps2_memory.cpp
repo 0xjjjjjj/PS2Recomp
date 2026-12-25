@@ -368,6 +368,7 @@ bool PS2Memory::initialize(size_t ramSize)
     m_codeRegions.clear();
     m_path3Masked = false;
     m_path3MaskedFifo.clear();
+    m_gifParkedCompletion = false;
     m_vif1PendingPath2ImageQwc = 0u;
     m_vif1PendingPath2DirectHl = false;
     resetEeTimers();
@@ -2406,7 +2407,13 @@ void PS2Memory::processPendingTransfers()
         m_ioRegisters[D_STAT] = dstat;
     };
 
-    if (hadGif && m_stalledDrainChannel != GIF_CHANNEL)
+    // [gso] A GIF DMA whose packets wait behind MSKPATH3 is still running on hardware (PCSX2 stalls it).
+    if (hadGif && m_path3Masked && !m_path3MaskedFifo.empty() && std::getenv("HALOGEN_GSO_OLD") == nullptr)
+    {
+        m_gifParkedCompletion = true;
+        m_ioRegisters[GIF_CHANNEL + 0x00] |= 0x100u;
+    }
+    else if (hadGif && m_stalledDrainChannel != GIF_CHANNEL)
     {
         raiseDStatChannel(2u); // GIF channel
         queueCompletedDmacCause(2u);
@@ -2465,6 +2472,26 @@ void PS2Memory::flushMaskedPath3Packets(bool drainImmediately)
 
     if (m_gifArbiter && drainImmediately)
         m_gifArbiter->drain();
+    completeParkedGifDma();
+}
+
+void PS2Memory::completeParkedGifDma()
+{
+    if (!m_gifParkedCompletion)
+        return;
+    m_gifParkedCompletion = false;
+    static constexpr uint32_t GIF_CHANNEL = 0x1000A000u;
+    static constexpr uint32_t D_STAT = 0x1000E010u;
+    uint32_t dstat = m_ioRegisters.count(D_STAT) ? m_ioRegisters[D_STAT] : 0u;
+    dstat |= (1u << 2u);
+    if (((dstat & 0x3FFu) & ((dstat >> 16) & 0x3FFu)) != 0u)
+        dstat |= (1u << 31);
+    else
+        dstat &= ~(1u << 31);
+    m_ioRegisters[D_STAT] = dstat;
+    queueCompletedDmacCause(2u);
+    m_ioRegisters[GIF_CHANNEL + 0x00] &= ~0x100u;
+    m_ioRegisters[GIF_CHANNEL + 0x20] = 0;
 }
 
 void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool drainImmediately, bool path2DirectHl)
@@ -2508,6 +2535,11 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
         if (m_path3Masked)
         {
             m_path3MaskedFifo.emplace_back(data, data + sizeBytes);
+            { // [tmp] gso: PATH3 packet parked behind MSKPATH3
+                extern int gsoFrame();
+                if (gsoFrame() >= 0 && g_vifLogFrame == gsoFrame())
+                    std::fprintf(stderr, "[tmp] GSO PARK n=%u fifo=%zu\n", sizeBytes, m_path3MaskedFifo.size());
+            }
             return;
         }
         flushMaskedPath3Packets(false);
@@ -2571,6 +2603,11 @@ bool PS2Memory::tryProcessNativeGifImageUploadChain(GS &gs, uint32_t tadr, uint3
         return false;
     if (m_gifArbiter && !m_gifArbiter->empty())
         return false;
+    { // [tmp] gso: native image fast path bypasses the arbiter log
+        extern int gsoFrame();
+        if (gsoFrame() >= 0 && g_vifLogFrame == gsoFrame())
+            std::fprintf(stderr, "[tmp] GSO NATIVE tadr=0x%x\n", tadr);
+    }
     if ((chcr & 0x100u) == 0u || ((chcr >> 2u) & 0x3u) != 1u)
         return false;
     if ((chcr & (1u << 7u)) != 0u || ((chcr >> 4u) & 0x3u) != 0u)
@@ -2923,6 +2960,8 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
             }
             // A drain parked on DMAC stall control is genuinely still running.
             if (address == m_stalledDrainChannel)
+                return m_ioRegisters[address];
+            if (address == 0x1000A000u && m_gifParkedCompletion)
                 return m_ioRegisters[address];
             if ((address & 0xFF) == 0x00)
             {

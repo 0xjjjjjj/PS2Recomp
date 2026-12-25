@@ -453,6 +453,11 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
             // VIF command docs: MSKPATH3 uses IMMEDIATE bit 15.
             const bool wasMasked = m_path3Masked;
             m_path3Masked = (imm & 0x8000u) != 0u;
+            { // [tmp] gso: mask transitions with buffered PATH3 packet count
+                extern int gsoFrame();
+                if (gsoFrame() >= 0 && g_vifLogFrame == gsoFrame() && wasMasked != m_path3Masked)
+                    std::fprintf(stderr, "[tmp] GSO MSK %d fifo=%zu\n", m_path3Masked ? 1 : 0, m_path3MaskedFifo.size());
+            }
             if (wasMasked && !m_path3Masked)
                 flushMaskedPath3Packets();
             continue;

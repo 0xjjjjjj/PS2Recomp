@@ -423,6 +423,8 @@ public:
     uint32_t m_vif1PendingPath2ImageQwc = 0u;
     bool m_vif1PendingPath2DirectHl = false;
     std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
+    bool m_gifParkedCompletion = false; // GIF DMA parked behind MSKPATH3: completes when the FIFO drains
+    void completeParkedGifDma();
 
     struct PendingTransfer
     {
