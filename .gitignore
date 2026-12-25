@@ -22,4 +22,4 @@ ps2xRuntime/src/runner
 android/app/.cxx/
 android/local.properties
 android/.gradle/ 
-.idea/
+.idea//build-recomp/
