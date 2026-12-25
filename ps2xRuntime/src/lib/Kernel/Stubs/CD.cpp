@@ -1,3 +1,6 @@
+extern int g_vifLogFrame; // [tmp] gso
+#include <cstdio>
+#include <cstdlib>
 #include "Common.h"
 #include "CD.h"
 #include "MPEG.h"
@@ -244,6 +247,12 @@ namespace ps2_stubs
         };
 
         CdReadArgs selected{a0, a1, a2, "a0/a1/a2"};
+        { // [tmp] gso: log CD reads after START (HALOGEN_GSO_CDLOG)
+
+            static const bool on = std::getenv("HALOGEN_GSO_CDLOG") != nullptr;
+            if (on && g_vifLogFrame >= 4600)
+                std::fprintf(stderr, "[tmp] GSOCD R f=%d lbn=%u n=%u buf=0x%x\n", g_vifLogFrame, a0, a1, a2);
+        }
         bool ok = tryRead(selected);
 
         if (!ok)
@@ -830,6 +839,12 @@ namespace ps2_stubs
                 }
 
                 const uint32_t readLbn = g_cdStreamingLbn;
+                { // [tmp] gso: log stream reads after START (HALOGEN_GSO_CDLOG)
+
+                    static const bool on = std::getenv("HALOGEN_GSO_CDLOG") != nullptr;
+                    if (on && g_vifLogFrame >= 4600)
+                        std::fprintf(stderr, "[tmp] GSOCD S f=%d lbn=%u n=%u dst=0x%x\n", g_vifLogFrame, readLbn, sectors, destination);
+                }
                 const size_t readBytes = static_cast<size_t>(sectors) * kCdSectorSize;
                 if (!readCdSectors(readLbn, sectors, rdram + offset, readBytes))
                 {

@@ -29,6 +29,25 @@ void gsoLogPacket(int path, const uint8_t *d, uint32_t n)
     if (gsoFrame() < 0 || g_vifLogFrame != gsoFrame())
         return;
     std::fprintf(stderr, "[tmp] GSO P%d n=%u", path, n);
+    { // [tmp] gso: save each packet uploading to HALOGEN_GSO_DBP
+        static const int want = std::getenv("HALOGEN_GSO_DBP") ? std::atoi(std::getenv("HALOGEN_GSO_DBP")) : -1;
+        static int saved = 0;
+        if (want >= 0 && n >= 96 && saved < 8)
+        {
+            uint64_t v;
+            std::memcpy(&v, d + 16, 8);
+            if (static_cast<int>((v >> 32) & 0x3fff) == want || n > 4096)
+            {
+                char path[96];
+                std::snprintf(path, sizeof(path), "/tmp/frames_gso_pay_%d.bin", saved++);
+                if (FILE *f = std::fopen(path, "wb"))
+                {
+                    std::fwrite(d, 1, n, f);
+                    std::fclose(f);
+                }
+            }
+        }
+    }
     uint32_t pos = 0;
     while (pos + 16 <= n)
     {
