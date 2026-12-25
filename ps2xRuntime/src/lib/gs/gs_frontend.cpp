@@ -3,7 +3,11 @@
 
 // [tmp] item 4 (2026-12-19): host presentation frame for the GS viewport log;
 // strong definition in src/main_headless_render.cpp.
+#ifdef _WIN32 // PE/COFF weak data is unreliable: the halogen core defines it
+extern int g_vifLogFrame;
+#else
 __attribute__((weak)) int g_vifLogFrame = 0;
+#endif
 #include "runtime/gs/gs_cpu_backend.h"
 #include "ps2_log.h"
 #include "runtime/ps2_memory.h"
