@@ -3,7 +3,11 @@
 
 // [tmp] item 4 (2026-12-19): host presentation frame for the GS viewport log;
 // strong definition in src/main_headless_render.cpp.
+#ifdef _WIN32 // PE/COFF weak data is unreliable: the halogen core defines it
+extern int g_vifLogFrame;
+#else
 __attribute__((weak)) int g_vifLogFrame = 0;
+#endif
 #include "runtime/gs/gs_cpu_backend.h"
 #include "ps2_log.h"
 #include "runtime/ps2_memory.h"
@@ -754,6 +758,9 @@ __attribute__((weak, noinline, used)) void gsNativeRasterObserve(const uint8_t *
 // or VU1 XGKICK) and packet type, before any early-return path; the weak
 // default is a no-op so other embedders link unchanged. Strong side lives in
 // src/main_headless_render.cpp, gated by HALOGEN_GSDUMP.
+#ifdef _WIN32 // mingw binds calls to the weak default: the halogen core must define it
+void gsGifTransferObserve(const uint8_t *data, uint32_t sizeBytes, uint32_t frame);
+#else
 __attribute__((weak, noinline)) void gsGifTransferObserve(const uint8_t *data,
                                                           uint32_t sizeBytes,
                                                           uint32_t frame)
@@ -762,6 +769,7 @@ __attribute__((weak, noinline)) void gsGifTransferObserve(const uint8_t *data,
     (void)sizeBytes;
     (void)frame;
 }
+#endif
 
 void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 {

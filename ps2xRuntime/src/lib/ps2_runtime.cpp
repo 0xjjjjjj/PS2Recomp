@@ -1503,7 +1503,11 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
 // function table is replaced, so (unlike the table wrappers) this cannot
 // stall the run. The Rcc2*() accessors are consumed by halogen's
 // main_headless_render.cpp render loop.
+#ifdef _WIN32 // PE/COFF weak data is unreliable: one owner (halogen core or vif1)
+extern int g_vifLogFrame;
+#else
 __attribute__((weak)) int g_vifLogFrame = 0;
+#endif
 
 #include <mutex>
 #include <vector>
