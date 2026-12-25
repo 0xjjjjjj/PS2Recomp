@@ -1,4 +1,5 @@
 #include "Common.h"
+#include <cstdlib>
 #include "TTY.h"
 #include "ps2_log.h"
 
@@ -13,6 +14,20 @@ namespace ps2_stubs
         std::string rendered = formatPs2StringWithArgs(rdram, ctx, runtime, formatOwned.c_str(), 1);
         if (rendered.size() > 2048)
             rendered.resize(2048);
+        // [tmp] r9a: log the guest caller of scePrintf so we can identify which
+        // game function prints each debug string (post-creation state machine).
+        // [tmp] r9a off unless HALOGEN_R9A=1 (round 5 item 9 used it to find the level loader)
+        {
+            static const bool r9aEnabled = std::getenv("HALOGEN_R9A") != nullptr;
+            static int r9aCount = 0;
+            if (r9aEnabled && r9aCount < 2000) {
+                ++r9aCount;
+                char r9aBuf[16];
+                std::snprintf(r9aBuf, sizeof r9aBuf, "0x%08x", getRegU32(ctx, 31));
+                RUNTIME_LOG("[tmp] r9a scePrintf ra=" << r9aBuf << " \""
+                            << sanitizeForLog(rendered) << "\"");
+            }
+        }
         PS2_IF_AGRESSIVE_LOGS({
             const std::string logLine = sanitizeForLog(rendered);
             uint32_t count = 0;

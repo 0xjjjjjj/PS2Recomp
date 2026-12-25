@@ -372,6 +372,11 @@ private:
     {
         uint64_t deadlineCycle = 0;
         std::chrono::steady_clock::time_point hostDeadline{};
+        // item 5a turbo: deadlock guard for cycle-gated vblank delivery. When
+        // set and passed while the guest's cycle deadline has not arrived (the
+        // guest froze with cycles behind), the event is delivered anyway so
+        // threads blocked on it cannot hang the machine. {} = no guard.
+        std::chrono::steady_clock::time_point hostFailsafe{};
         EeEvent event{};
         uint64_t sequence = 0;
     };
@@ -399,7 +404,8 @@ private:
     static int waitObjectId(const EeWaitState &wait);
     void writeGuestU32(uint32_t address, uint32_t value);
     void waitForEvent();
-    void scheduleEvent(uint64_t deadlineCycle, std::chrono::steady_clock::time_point hostDeadline, EeEvent event);
+    void scheduleEvent(uint64_t deadlineCycle, std::chrono::steady_clock::time_point hostDeadline, EeEvent event,
+                       std::chrono::steady_clock::time_point hostFailsafe = {}); // item 5a
     void updateNextDeadline();
     [[nodiscard]] bool hasReadyAtOrAbovePriority(int priority) const;
     void renewTimeSlice();

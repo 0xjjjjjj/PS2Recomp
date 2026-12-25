@@ -3,6 +3,7 @@
 #include "runtime/gs/gs_frontend.h"
 #include "ps2_log.h"
 #include <atomic>
+#include <cstdio> // [tmp] r7a item 1a
 #include <cstring>
 #include <cstdlib> // [tmp] r3z8: getenv for HALOGEN_VUALIAS
 #include <limits>
@@ -10,6 +11,8 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include <sstream>   // [tmp] r9a
+#include <iomanip>   // [tmp] r9a
 
 extern int g_vifLogFrame; // [tmp] r3z5: weak def in vendor, strong def in main_headless_render.cpp
 static uint64_t s_r3z5Vif1ChainSeq = 0; // [tmp] r3z5b: one per queued VIF1 chain transfer
@@ -1762,6 +1765,19 @@ bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
         return false;
 
     const uint32_t mode = (chcr >> 2u) & 0x3u;
+    // [tmp] r7a item 1a (round 5): does CoN issue from-SPR (0x1000D000) chained DMAs
+    // at all? Today mode==1 on that channel falls through to "return false" below.
+    if (mode == 1u && channelBase == kSprFromChannel)
+    {
+        static std::atomic<unsigned long long> g_tmpR7aFromSpr{0};
+        unsigned long long c = g_tmpR7aFromSpr.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (c <= 20 || (c & 0xFFFFu) == 0)
+            std::printf("[tmp] r7a fromSPR chain DMA #%llu qwc=%u sadr=%#x madr=%#x\n", c,
+                        m_ioRegisters[channelBase + 0x20u] & 0xFFFFu,
+                        m_ioRegisters[channelBase + 0x80u] & 0x3FF0u,
+                        m_ioRegisters[channelBase + 0x10u] & 0x7FFFFFF0u);
+        std::fflush(stdout);
+    }
     if (mode == 1u && channelBase == kSprToChannel)
         return processToScratchpadChain(chcr);
     if (mode != 0u)
@@ -2296,6 +2312,24 @@ void PS2Memory::processPendingTransfers()
             std::cerr << "[tmp] r3z5b PROC t=" << p.r3z5Seq
                       << " f=" << std::hex << g_vifLogFrame
                       << std::dec << " bytes=" << p.chainData.size() << '\n';
+            // [tmp] r9a (round 5 item 6): dump the exact VIF1 chain bytes fed to
+            // our unpack at the charcreate kick, for offline replay in the
+            // vu1_harness and diff against the oracle's VU1 memory.
+            static uint32_t r9aN = 0;
+            if (g_vifLogFrame >= 4900u && g_vifLogFrame <= 5600u && !p.chainData.empty() && r9aN < 400u)
+            {
+                std::ostringstream r9;
+                r9 << "/tmp/r9a_chain_" << std::setfill('0') << std::setw(4) << p.r3z5Seq
+                   << ".bin";
+                ++r9aN;
+                if (FILE *rf = std::fopen(r9.str().c_str(), "wb"))
+                {
+                    std::fwrite(p.chainData.data(), 1, p.chainData.size(), rf);
+                    std::fclose(rf);
+                    std::cerr << "[tmp] r9a dumped " << r9.str() << " (" << p.chainData.size()
+                              << " bytes)\n";
+                }
+            }
             processVIF1Data(p.chainData.data(), static_cast<uint32_t>(p.chainData.size()));
         }
         else if (p.qwc > 0)

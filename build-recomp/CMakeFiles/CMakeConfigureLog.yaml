@@ -1,0 +1,1752 @@
+
+---
+events:
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineSystem.cmake:233 (message)"
+      - "CMakeLists.txt:12 (project)"
+    message: |
+      The system is: Linux - 5.15.167.4-microsoft-standard-WSL2 - x86_64
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerId.cmake:17 (message)"
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerId.cmake:64 (__determine_compiler_id_test)"
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCCompiler.cmake:123 (CMAKE_DETERMINE_COMPILER_ID)"
+      - "CMakeLists.txt:12 (project)"
+    message: |
+      Compiling the C compiler identification source file "CMakeCCompilerId.c" succeeded.
+      Compiler: /usr/bin/cc 
+      Build flags: 
+      Id flags:  
+      
+      The output was:
+      0
+      
+      
+      Compilation of the C compiler identification source "CMakeCCompilerId.c" produced "a.out"
+      
+      The C compiler identification is GNU, found in:
+        /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/3.28.3/CompilerIdC/a.out
+      
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerId.cmake:17 (message)"
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerId.cmake:64 (__determine_compiler_id_test)"
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCXXCompiler.cmake:126 (CMAKE_DETERMINE_COMPILER_ID)"
+      - "CMakeLists.txt:12 (project)"
+    message: |
+      Compiling the CXX compiler identification source file "CMakeCXXCompilerId.cpp" succeeded.
+      Compiler: /usr/bin/c++ 
+      Build flags: 
+      Id flags:  
+      
+      The output was:
+      0
+      
+      
+      Compilation of the CXX compiler identification source "CMakeCXXCompilerId.cpp" produced "a.out"
+      
+      The CXX compiler identification is GNU, found in:
+        /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/3.28.3/CompilerIdCXX/a.out
+      
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerABI.cmake:57 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:12 (project)"
+    checks:
+      - "Detecting C compiler ABI info"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tUvTbl"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tUvTbl"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "CMAKE_C_ABI_COMPILED"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tUvTbl'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_fdd3c/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_fdd3c.dir/build.make CMakeFiles/cmTC_fdd3c.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tUvTbl'
+        Building C object CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o
+        /usr/bin/cc   -v -o CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o -c /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c
+        Using built-in specs.
+        COLLECT_GCC=/usr/bin/cc
+        OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa
+        OFFLOAD_TARGET_DEFAULT=1
+        Target: x86_64-linux-gnu
+        Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c,ada,c++,go,d,fortran,objc,obj-c++,m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32,m64,mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr,amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2
+        Thread model: posix
+        Supported LTO compression algorithms: zlib zstd
+        gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_fdd3c.dir/'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet -v -imultiarch x86_64-linux-gnu /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_fdd3c.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccjFnje7.s
+        GNU C17 (Ubuntu 13.3.0-6ubuntu2~24.04.1) version 13.3.0 (x86_64-linux-gnu)
+        	compiled by GNU C version 13.3.0, GMP version 6.3.0, MPFR version 4.2.1, MPC version 1.3.1, isl version isl-0.26-GMP
+        
+        GGC heuristics: --param ggc-min-expand=100 --param ggc-min-heapsize=131072
+        ignoring nonexistent directory "/usr/local/include/x86_64-linux-gnu"
+        ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed/x86_64-linux-gnu"
+        ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed"
+        ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/../../../../x86_64-linux-gnu/include"
+        #include "..." search starts here:
+        #include <...> search starts here:
+         /usr/lib/gcc/x86_64-linux-gnu/13/include
+         /usr/local/include
+         /usr/include/x86_64-linux-gnu
+         /usr/include
+        End of search list.
+        Compiler executable checksum: b220a7f1a1f69970d969d254ad9ec166
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_fdd3c.dir/'
+         as -v --64 -o CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o /tmp/ccjFnje7.s
+        GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42
+        COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
+        LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.'
+        Linking C executable cmTC_fdd3c
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_fdd3c.dir/link.txt --verbose=1
+        /usr/bin/cc  -v CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o -o cmTC_fdd3c 
+        Using built-in specs.
+        COLLECT_GCC=/usr/bin/cc
+        COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper
+        OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa
+        OFFLOAD_TARGET_DEFAULT=1
+        Target: x86_64-linux-gnu
+        Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c,ada,c++,go,d,fortran,objc,obj-c++,m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32,m64,mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr,amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2
+        Thread model: posix
+        Supported LTO compression algorithms: zlib zstd
+        gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 
+        COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
+        LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_fdd3c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_fdd3c.'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccpE2j2i.res -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_fdd3c /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o -lgcc --push-state --as-needed -lgcc_s --pop-state -lc -lgcc --push-state --as-needed -lgcc_s --pop-state /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_fdd3c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_fdd3c.'
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tUvTbl'
+        
+      exitCode: 0
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerABI.cmake:127 (message)"
+      - "/usr/share/cmake-3.28/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:12 (project)"
+    message: |
+      Parsed C implicit include dir info: rv=done
+        found start of include info
+        found start of implicit include info
+          add: [/usr/lib/gcc/x86_64-linux-gnu/13/include]
+          add: [/usr/local/include]
+          add: [/usr/include/x86_64-linux-gnu]
+          add: [/usr/include]
+        end of search list found
+        collapse include dir [/usr/lib/gcc/x86_64-linux-gnu/13/include] ==> [/usr/lib/gcc/x86_64-linux-gnu/13/include]
+        collapse include dir [/usr/local/include] ==> [/usr/local/include]
+        collapse include dir [/usr/include/x86_64-linux-gnu] ==> [/usr/include/x86_64-linux-gnu]
+        collapse include dir [/usr/include] ==> [/usr/include]
+        implicit include dirs: [/usr/lib/gcc/x86_64-linux-gnu/13/include;/usr/local/include;/usr/include/x86_64-linux-gnu;/usr/include]
+      
+      
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerABI.cmake:159 (message)"
+      - "/usr/share/cmake-3.28/Modules/CMakeTestCCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:12 (project)"
+    message: |
+      Parsed C implicit link information:
+        link line regex: [^( *|.*[/\\])(ld|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
+        ignore line: [Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tUvTbl']
+        ignore line: []
+        ignore line: [Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_fdd3c/fast]
+        ignore line: [/usr/bin/gmake  -f CMakeFiles/cmTC_fdd3c.dir/build.make CMakeFiles/cmTC_fdd3c.dir/build]
+        ignore line: [gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tUvTbl']
+        ignore line: [Building C object CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o]
+        ignore line: [/usr/bin/cc   -v -o CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o -c /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c]
+        ignore line: [Using built-in specs.]
+        ignore line: [COLLECT_GCC=/usr/bin/cc]
+        ignore line: [OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa]
+        ignore line: [OFFLOAD_TARGET_DEFAULT=1]
+        ignore line: [Target: x86_64-linux-gnu]
+        ignore line: [Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c ada c++ go d fortran objc obj-c++ m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32 m64 mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2]
+        ignore line: [Thread model: posix]
+        ignore line: [Supported LTO compression algorithms: zlib zstd]
+        ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) ]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_fdd3c.dir/']
+        ignore line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet -v -imultiarch x86_64-linux-gnu /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_fdd3c.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccjFnje7.s]
+        ignore line: [GNU C17 (Ubuntu 13.3.0-6ubuntu2~24.04.1) version 13.3.0 (x86_64-linux-gnu)]
+        ignore line: [	compiled by GNU C version 13.3.0  GMP version 6.3.0  MPFR version 4.2.1  MPC version 1.3.1  isl version isl-0.26-GMP]
+        ignore line: []
+        ignore line: [GGC heuristics: --param ggc-min-expand=100 --param ggc-min-heapsize=131072]
+        ignore line: [ignoring nonexistent directory "/usr/local/include/x86_64-linux-gnu"]
+        ignore line: [ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed/x86_64-linux-gnu"]
+        ignore line: [ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed"]
+        ignore line: [ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/../../../../x86_64-linux-gnu/include"]
+        ignore line: [#include "..." search starts here:]
+        ignore line: [#include <...> search starts here:]
+        ignore line: [ /usr/lib/gcc/x86_64-linux-gnu/13/include]
+        ignore line: [ /usr/local/include]
+        ignore line: [ /usr/include/x86_64-linux-gnu]
+        ignore line: [ /usr/include]
+        ignore line: [End of search list.]
+        ignore line: [Compiler executable checksum: b220a7f1a1f69970d969d254ad9ec166]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_fdd3c.dir/']
+        ignore line: [ as -v --64 -o CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o /tmp/ccjFnje7.s]
+        ignore line: [GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42]
+        ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
+        ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.']
+        ignore line: [Linking C executable cmTC_fdd3c]
+        ignore line: [/usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_fdd3c.dir/link.txt --verbose=1]
+        ignore line: [/usr/bin/cc  -v CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o -o cmTC_fdd3c ]
+        ignore line: [Using built-in specs.]
+        ignore line: [COLLECT_GCC=/usr/bin/cc]
+        ignore line: [COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper]
+        ignore line: [OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa]
+        ignore line: [OFFLOAD_TARGET_DEFAULT=1]
+        ignore line: [Target: x86_64-linux-gnu]
+        ignore line: [Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c ada c++ go d fortran objc obj-c++ m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32 m64 mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2]
+        ignore line: [Thread model: posix]
+        ignore line: [Supported LTO compression algorithms: zlib zstd]
+        ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) ]
+        ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
+        ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_fdd3c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_fdd3c.']
+        link line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccpE2j2i.res -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_fdd3c /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o -lgcc --push-state --as-needed -lgcc_s --pop-state -lc -lgcc --push-state --as-needed -lgcc_s --pop-state /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
+          arg [/usr/libexec/gcc/x86_64-linux-gnu/13/collect2] ==> ignore
+          arg [-plugin] ==> ignore
+          arg [/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so] ==> ignore
+          arg [-plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper] ==> ignore
+          arg [-plugin-opt=-fresolution=/tmp/ccpE2j2i.res] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc_s] ==> ignore
+          arg [-plugin-opt=-pass-through=-lc] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc_s] ==> ignore
+          arg [--build-id] ==> ignore
+          arg [--eh-frame-hdr] ==> ignore
+          arg [-m] ==> ignore
+          arg [elf_x86_64] ==> ignore
+          arg [--hash-style=gnu] ==> ignore
+          arg [--as-needed] ==> ignore
+          arg [-dynamic-linker] ==> ignore
+          arg [/lib64/ld-linux-x86-64.so.2] ==> ignore
+          arg [-pie] ==> ignore
+          arg [-znow] ==> ignore
+          arg [-zrelro] ==> ignore
+          arg [-o] ==> ignore
+          arg [cmTC_fdd3c] ==> ignore
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o]
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o]
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib]
+          arg [-L/lib/x86_64-linux-gnu] ==> dir [/lib/x86_64-linux-gnu]
+          arg [-L/lib/../lib] ==> dir [/lib/../lib]
+          arg [-L/usr/lib/x86_64-linux-gnu] ==> dir [/usr/lib/x86_64-linux-gnu]
+          arg [-L/usr/lib/../lib] ==> dir [/usr/lib/../lib]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../..] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../..]
+          arg [CMakeFiles/cmTC_fdd3c.dir/CMakeCCompilerABI.c.o] ==> ignore
+          arg [-lgcc] ==> lib [gcc]
+          arg [--push-state] ==> ignore
+          arg [--as-needed] ==> ignore
+          arg [-lgcc_s] ==> lib [gcc_s]
+          arg [--pop-state] ==> ignore
+          arg [-lc] ==> lib [c]
+          arg [-lgcc] ==> lib [gcc]
+          arg [--push-state] ==> ignore
+          arg [--as-needed] ==> ignore
+          arg [-lgcc_s] ==> lib [gcc_s]
+          arg [--pop-state] ==> ignore
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o]
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
+        collapse obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o] ==> [/usr/lib/x86_64-linux-gnu/Scrt1.o]
+        collapse obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o] ==> [/usr/lib/x86_64-linux-gnu/crti.o]
+        collapse obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o] ==> [/usr/lib/x86_64-linux-gnu/crtn.o]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13] ==> [/usr/lib/gcc/x86_64-linux-gnu/13]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu] ==> [/usr/lib/x86_64-linux-gnu]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib] ==> [/usr/lib]
+        collapse library dir [/lib/x86_64-linux-gnu] ==> [/lib/x86_64-linux-gnu]
+        collapse library dir [/lib/../lib] ==> [/lib]
+        collapse library dir [/usr/lib/x86_64-linux-gnu] ==> [/usr/lib/x86_64-linux-gnu]
+        collapse library dir [/usr/lib/../lib] ==> [/usr/lib]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../..] ==> [/usr/lib]
+        implicit libs: [gcc;gcc_s;c;gcc;gcc_s]
+        implicit objs: [/usr/lib/x86_64-linux-gnu/Scrt1.o;/usr/lib/x86_64-linux-gnu/crti.o;/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o;/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o;/usr/lib/x86_64-linux-gnu/crtn.o]
+        implicit dirs: [/usr/lib/gcc/x86_64-linux-gnu/13;/usr/lib/x86_64-linux-gnu;/usr/lib;/lib/x86_64-linux-gnu;/lib]
+        implicit fwks: []
+      
+      
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerABI.cmake:57 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CMakeTestCXXCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:12 (project)"
+    checks:
+      - "Detecting CXX compiler ABI info"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-r1vpiy"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-r1vpiy"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "CMAKE_CXX_ABI_COMPILED"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-r1vpiy'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_f2dcf/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_f2dcf.dir/build.make CMakeFiles/cmTC_f2dcf.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-r1vpiy'
+        Building CXX object CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o
+        /usr/bin/c++   -v -o CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o -c /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp
+        Using built-in specs.
+        COLLECT_GCC=/usr/bin/c++
+        OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa
+        OFFLOAD_TARGET_DEFAULT=1
+        Target: x86_64-linux-gnu
+        Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c,ada,c++,go,d,fortran,objc,obj-c++,m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32,m64,mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr,amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2
+        Thread model: posix
+        Supported LTO compression algorithms: zlib zstd
+        gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_f2dcf.dir/'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/cc1plus -quiet -v -imultiarch x86_64-linux-gnu -D_GNU_SOURCE /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_f2dcf.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccHrajBe.s
+        GNU C++17 (Ubuntu 13.3.0-6ubuntu2~24.04.1) version 13.3.0 (x86_64-linux-gnu)
+        	compiled by GNU C version 13.3.0, GMP version 6.3.0, MPFR version 4.2.1, MPC version 1.3.1, isl version isl-0.26-GMP
+        
+        GGC heuristics: --param ggc-min-expand=100 --param ggc-min-heapsize=131072
+        ignoring duplicate directory "/usr/include/x86_64-linux-gnu/c++/13"
+        ignoring nonexistent directory "/usr/local/include/x86_64-linux-gnu"
+        ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed/x86_64-linux-gnu"
+        ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed"
+        ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/../../../../x86_64-linux-gnu/include"
+        #include "..." search starts here:
+        #include <...> search starts here:
+         /usr/include/c++/13
+         /usr/include/x86_64-linux-gnu/c++/13
+         /usr/include/c++/13/backward
+         /usr/lib/gcc/x86_64-linux-gnu/13/include
+         /usr/local/include
+         /usr/include/x86_64-linux-gnu
+         /usr/include
+        End of search list.
+        Compiler executable checksum: 7896445e4990772fdae9dc0659a99266
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_f2dcf.dir/'
+         as -v --64 -o CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o /tmp/ccHrajBe.s
+        GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42
+        COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
+        LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.'
+        Linking CXX executable cmTC_f2dcf
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_f2dcf.dir/link.txt --verbose=1
+        /usr/bin/c++  -v CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o -o cmTC_f2dcf 
+        Using built-in specs.
+        COLLECT_GCC=/usr/bin/c++
+        COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper
+        OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa
+        OFFLOAD_TARGET_DEFAULT=1
+        Target: x86_64-linux-gnu
+        Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c,ada,c++,go,d,fortran,objc,obj-c++,m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32,m64,mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr,amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2
+        Thread model: posix
+        Supported LTO compression algorithms: zlib zstd
+        gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 
+        COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
+        LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_f2dcf' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_f2dcf.'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/cc3e9yct.res -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_f2dcf /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o -lstdc++ -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_f2dcf' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_f2dcf.'
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-r1vpiy'
+        
+      exitCode: 0
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerABI.cmake:127 (message)"
+      - "/usr/share/cmake-3.28/Modules/CMakeTestCXXCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:12 (project)"
+    message: |
+      Parsed CXX implicit include dir info: rv=done
+        found start of include info
+        found start of implicit include info
+          add: [/usr/include/c++/13]
+          add: [/usr/include/x86_64-linux-gnu/c++/13]
+          add: [/usr/include/c++/13/backward]
+          add: [/usr/lib/gcc/x86_64-linux-gnu/13/include]
+          add: [/usr/local/include]
+          add: [/usr/include/x86_64-linux-gnu]
+          add: [/usr/include]
+        end of search list found
+        collapse include dir [/usr/include/c++/13] ==> [/usr/include/c++/13]
+        collapse include dir [/usr/include/x86_64-linux-gnu/c++/13] ==> [/usr/include/x86_64-linux-gnu/c++/13]
+        collapse include dir [/usr/include/c++/13/backward] ==> [/usr/include/c++/13/backward]
+        collapse include dir [/usr/lib/gcc/x86_64-linux-gnu/13/include] ==> [/usr/lib/gcc/x86_64-linux-gnu/13/include]
+        collapse include dir [/usr/local/include] ==> [/usr/local/include]
+        collapse include dir [/usr/include/x86_64-linux-gnu] ==> [/usr/include/x86_64-linux-gnu]
+        collapse include dir [/usr/include] ==> [/usr/include]
+        implicit include dirs: [/usr/include/c++/13;/usr/include/x86_64-linux-gnu/c++/13;/usr/include/c++/13/backward;/usr/lib/gcc/x86_64-linux-gnu/13/include;/usr/local/include;/usr/include/x86_64-linux-gnu;/usr/include]
+      
+      
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CMakeDetermineCompilerABI.cmake:159 (message)"
+      - "/usr/share/cmake-3.28/Modules/CMakeTestCXXCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:12 (project)"
+    message: |
+      Parsed CXX implicit link information:
+        link line regex: [^( *|.*[/\\])(ld|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
+        ignore line: [Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-r1vpiy']
+        ignore line: []
+        ignore line: [Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_f2dcf/fast]
+        ignore line: [/usr/bin/gmake  -f CMakeFiles/cmTC_f2dcf.dir/build.make CMakeFiles/cmTC_f2dcf.dir/build]
+        ignore line: [gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-r1vpiy']
+        ignore line: [Building CXX object CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o]
+        ignore line: [/usr/bin/c++   -v -o CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o -c /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp]
+        ignore line: [Using built-in specs.]
+        ignore line: [COLLECT_GCC=/usr/bin/c++]
+        ignore line: [OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa]
+        ignore line: [OFFLOAD_TARGET_DEFAULT=1]
+        ignore line: [Target: x86_64-linux-gnu]
+        ignore line: [Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c ada c++ go d fortran objc obj-c++ m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32 m64 mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2]
+        ignore line: [Thread model: posix]
+        ignore line: [Supported LTO compression algorithms: zlib zstd]
+        ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) ]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_f2dcf.dir/']
+        ignore line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/cc1plus -quiet -v -imultiarch x86_64-linux-gnu -D_GNU_SOURCE /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_f2dcf.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccHrajBe.s]
+        ignore line: [GNU C++17 (Ubuntu 13.3.0-6ubuntu2~24.04.1) version 13.3.0 (x86_64-linux-gnu)]
+        ignore line: [	compiled by GNU C version 13.3.0  GMP version 6.3.0  MPFR version 4.2.1  MPC version 1.3.1  isl version isl-0.26-GMP]
+        ignore line: []
+        ignore line: [GGC heuristics: --param ggc-min-expand=100 --param ggc-min-heapsize=131072]
+        ignore line: [ignoring duplicate directory "/usr/include/x86_64-linux-gnu/c++/13"]
+        ignore line: [ignoring nonexistent directory "/usr/local/include/x86_64-linux-gnu"]
+        ignore line: [ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed/x86_64-linux-gnu"]
+        ignore line: [ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed"]
+        ignore line: [ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/../../../../x86_64-linux-gnu/include"]
+        ignore line: [#include "..." search starts here:]
+        ignore line: [#include <...> search starts here:]
+        ignore line: [ /usr/include/c++/13]
+        ignore line: [ /usr/include/x86_64-linux-gnu/c++/13]
+        ignore line: [ /usr/include/c++/13/backward]
+        ignore line: [ /usr/lib/gcc/x86_64-linux-gnu/13/include]
+        ignore line: [ /usr/local/include]
+        ignore line: [ /usr/include/x86_64-linux-gnu]
+        ignore line: [ /usr/include]
+        ignore line: [End of search list.]
+        ignore line: [Compiler executable checksum: 7896445e4990772fdae9dc0659a99266]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_f2dcf.dir/']
+        ignore line: [ as -v --64 -o CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o /tmp/ccHrajBe.s]
+        ignore line: [GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42]
+        ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
+        ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.']
+        ignore line: [Linking CXX executable cmTC_f2dcf]
+        ignore line: [/usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_f2dcf.dir/link.txt --verbose=1]
+        ignore line: [/usr/bin/c++  -v CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o -o cmTC_f2dcf ]
+        ignore line: [Using built-in specs.]
+        ignore line: [COLLECT_GCC=/usr/bin/c++]
+        ignore line: [COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper]
+        ignore line: [OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa]
+        ignore line: [OFFLOAD_TARGET_DEFAULT=1]
+        ignore line: [Target: x86_64-linux-gnu]
+        ignore line: [Configured with: ../src/configure -v --with-pkgversion='Ubuntu 13.3.0-6ubuntu2~24.04.1' --with-bugurl=file:///usr/share/doc/gcc-13/README.Bugs --enable-languages=c ada c++ go d fortran objc obj-c++ m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-13 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --libexecdir=/usr/libexec --without-included-gettext --enable-threads=posix --libdir=/usr/lib --enable-nls --enable-bootstrap --enable-clocale=gnu --enable-libstdcxx-debug --enable-libstdcxx-time=yes --with-default-libstdcxx-abi=new --enable-libstdcxx-backtrace --enable-gnu-unique-object --disable-vtable-verify --enable-plugin --enable-default-pie --with-system-zlib --enable-libphobos-checking=release --with-target-system-zlib=auto --enable-objc-gc=auto --enable-multiarch --disable-werror --enable-cet --with-arch-32=i686 --with-abi=m64 --with-multilib-list=m32 m64 mx32 --enable-multilib --with-tune=generic --enable-offload-targets=nvptx-none=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-nvptx/usr amdgcn-amdhsa=/build/gcc-13-EldibY/gcc-13-13.3.0/debian/tmp-gcn/usr --enable-offload-defaulted --without-cuda-driver --enable-checking=release --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu --with-build-config=bootstrap-lto-lean --enable-link-serialization=2]
+        ignore line: [Thread model: posix]
+        ignore line: [Supported LTO compression algorithms: zlib zstd]
+        ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) ]
+        ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
+        ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_f2dcf' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_f2dcf.']
+        link line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/cc3e9yct.res -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_f2dcf /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o -lstdc++ -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
+          arg [/usr/libexec/gcc/x86_64-linux-gnu/13/collect2] ==> ignore
+          arg [-plugin] ==> ignore
+          arg [/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so] ==> ignore
+          arg [-plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper] ==> ignore
+          arg [-plugin-opt=-fresolution=/tmp/cc3e9yct.res] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc_s] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc] ==> ignore
+          arg [-plugin-opt=-pass-through=-lc] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc_s] ==> ignore
+          arg [-plugin-opt=-pass-through=-lgcc] ==> ignore
+          arg [--build-id] ==> ignore
+          arg [--eh-frame-hdr] ==> ignore
+          arg [-m] ==> ignore
+          arg [elf_x86_64] ==> ignore
+          arg [--hash-style=gnu] ==> ignore
+          arg [--as-needed] ==> ignore
+          arg [-dynamic-linker] ==> ignore
+          arg [/lib64/ld-linux-x86-64.so.2] ==> ignore
+          arg [-pie] ==> ignore
+          arg [-znow] ==> ignore
+          arg [-zrelro] ==> ignore
+          arg [-o] ==> ignore
+          arg [cmTC_f2dcf] ==> ignore
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o]
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o]
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib]
+          arg [-L/lib/x86_64-linux-gnu] ==> dir [/lib/x86_64-linux-gnu]
+          arg [-L/lib/../lib] ==> dir [/lib/../lib]
+          arg [-L/usr/lib/x86_64-linux-gnu] ==> dir [/usr/lib/x86_64-linux-gnu]
+          arg [-L/usr/lib/../lib] ==> dir [/usr/lib/../lib]
+          arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../..] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../..]
+          arg [CMakeFiles/cmTC_f2dcf.dir/CMakeCXXCompilerABI.cpp.o] ==> ignore
+          arg [-lstdc++] ==> lib [stdc++]
+          arg [-lm] ==> lib [m]
+          arg [-lgcc_s] ==> lib [gcc_s]
+          arg [-lgcc] ==> lib [gcc]
+          arg [-lc] ==> lib [c]
+          arg [-lgcc_s] ==> lib [gcc_s]
+          arg [-lgcc] ==> lib [gcc]
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o]
+          arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
+        collapse obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o] ==> [/usr/lib/x86_64-linux-gnu/Scrt1.o]
+        collapse obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o] ==> [/usr/lib/x86_64-linux-gnu/crti.o]
+        collapse obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o] ==> [/usr/lib/x86_64-linux-gnu/crtn.o]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13] ==> [/usr/lib/gcc/x86_64-linux-gnu/13]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu] ==> [/usr/lib/x86_64-linux-gnu]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib] ==> [/usr/lib]
+        collapse library dir [/lib/x86_64-linux-gnu] ==> [/lib/x86_64-linux-gnu]
+        collapse library dir [/lib/../lib] ==> [/lib]
+        collapse library dir [/usr/lib/x86_64-linux-gnu] ==> [/usr/lib/x86_64-linux-gnu]
+        collapse library dir [/usr/lib/../lib] ==> [/usr/lib]
+        collapse library dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../..] ==> [/usr/lib]
+        implicit libs: [stdc++;m;gcc_s;gcc;c;gcc_s;gcc]
+        implicit objs: [/usr/lib/x86_64-linux-gnu/Scrt1.o;/usr/lib/x86_64-linux-gnu/crti.o;/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o;/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o;/usr/lib/x86_64-linux-gnu/crtn.o]
+        implicit dirs: [/usr/lib/gcc/x86_64-linux-gnu/13;/usr/lib/x86_64-linux-gnu;/usr/lib;/lib/x86_64-linux-gnu;/lib]
+        implicit fwks: []
+      
+      
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:47 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WALL"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-i5tgxZ"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-i5tgxZ"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WALL"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-i5tgxZ'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_b9fb3/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_b9fb3.dir/build.make CMakeFiles/cmTC_b9fb3.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-i5tgxZ'
+        Building CXX object CMakeFiles/cmTC_b9fb3.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WALL  -std=gnu++20   -Wall -o CMakeFiles/cmTC_b9fb3.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-i5tgxZ/src.cxx
+        Linking CXX executable cmTC_b9fb3
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_b9fb3.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_b9fb3.dir/src.cxx.o -o cmTC_b9fb3 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-i5tgxZ'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:48 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WEXTRA"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-1IzAUJ"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-1IzAUJ"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WEXTRA"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-1IzAUJ'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_3d750/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_3d750.dir/build.make CMakeFiles/cmTC_3d750.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-1IzAUJ'
+        Building CXX object CMakeFiles/cmTC_3d750.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WEXTRA  -std=gnu++20   -Wextra -o CMakeFiles/cmTC_3d750.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-1IzAUJ/src.cxx
+        Linking CXX executable cmTC_3d750
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_3d750.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_3d750.dir/src.cxx.o -o cmTC_3d750 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-1IzAUJ'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:49 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WPEDANTIC"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-sg2leQ"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-sg2leQ"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WPEDANTIC"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-sg2leQ'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_6db5b/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_6db5b.dir/build.make CMakeFiles/cmTC_6db5b.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-sg2leQ'
+        Building CXX object CMakeFiles/cmTC_6db5b.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WPEDANTIC  -std=gnu++20   -Wpedantic -o CMakeFiles/cmTC_6db5b.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-sg2leQ/src.cxx
+        Linking CXX executable cmTC_6db5b
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_6db5b.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_6db5b.dir/src.cxx.o -o cmTC_6db5b 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-sg2leQ'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:50 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WERROR"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vIkKew"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vIkKew"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WERROR"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vIkKew'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_e2491/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_e2491.dir/build.make CMakeFiles/cmTC_e2491.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vIkKew'
+        Building CXX object CMakeFiles/cmTC_e2491.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WERROR  -std=gnu++20   -Werror -o CMakeFiles/cmTC_e2491.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vIkKew/src.cxx
+        Linking CXX executable cmTC_e2491
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_e2491.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_e2491.dir/src.cxx.o -o cmTC_e2491 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vIkKew'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:51 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WSIGN_CONVERSION"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-YDEGuT"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-YDEGuT"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WSIGN_CONVERSION"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-YDEGuT'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_b2e8d/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_b2e8d.dir/build.make CMakeFiles/cmTC_b2e8d.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-YDEGuT'
+        Building CXX object CMakeFiles/cmTC_b2e8d.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WSIGN_CONVERSION  -std=gnu++20   -Wsign-conversion -o CMakeFiles/cmTC_b2e8d.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-YDEGuT/src.cxx
+        Linking CXX executable cmTC_b2e8d
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_b2e8d.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_b2e8d.dir/src.cxx.o -o cmTC_b2e8d 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-YDEGuT'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:52 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WCONVERSION"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-umFaos"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-umFaos"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WCONVERSION"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-umFaos'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_d2f28/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_d2f28.dir/build.make CMakeFiles/cmTC_d2f28.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-umFaos'
+        Building CXX object CMakeFiles/cmTC_d2f28.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WCONVERSION  -std=gnu++20   -Wconversion -o CMakeFiles/cmTC_d2f28.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-umFaos/src.cxx
+        Linking CXX executable cmTC_d2f28
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_d2f28.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_d2f28.dir/src.cxx.o -o cmTC_d2f28 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-umFaos'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:53 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WDUPLICATED_COND"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vbZUdS"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vbZUdS"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WDUPLICATED_COND"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vbZUdS'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_90447/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_90447.dir/build.make CMakeFiles/cmTC_90447.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vbZUdS'
+        Building CXX object CMakeFiles/cmTC_90447.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WDUPLICATED_COND  -std=gnu++20   -Wduplicated-cond -o CMakeFiles/cmTC_90447.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vbZUdS/src.cxx
+        Linking CXX executable cmTC_90447
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_90447.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_90447.dir/src.cxx.o -o cmTC_90447 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vbZUdS'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:54 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WDUPLICATED_BRANCHES"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-BjQ5NO"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-BjQ5NO"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WDUPLICATED_BRANCHES"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-BjQ5NO'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_285a8/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_285a8.dir/build.make CMakeFiles/cmTC_285a8.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-BjQ5NO'
+        Building CXX object CMakeFiles/cmTC_285a8.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WDUPLICATED_BRANCHES  -std=gnu++20   -Wduplicated-branches -o CMakeFiles/cmTC_285a8.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-BjQ5NO/src.cxx
+        Linking CXX executable cmTC_285a8
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_285a8.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_285a8.dir/src.cxx.o -o cmTC_285a8 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-BjQ5NO'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:55 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WLOGICAL_OP"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Eg6FCe"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Eg6FCe"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WLOGICAL_OP"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Eg6FCe'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_8a8c5/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_8a8c5.dir/build.make CMakeFiles/cmTC_8a8c5.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Eg6FCe'
+        Building CXX object CMakeFiles/cmTC_8a8c5.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WLOGICAL_OP  -std=gnu++20   -Wlogical-op -o CMakeFiles/cmTC_8a8c5.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Eg6FCe/src.cxx
+        Linking CXX executable cmTC_8a8c5
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_8a8c5.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_8a8c5.dir/src.cxx.o -o cmTC_8a8c5 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Eg6FCe'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:56 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WDOUBLE_PROMOTION"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FKgOWu"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FKgOWu"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WDOUBLE_PROMOTION"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FKgOWu'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_bb2a4/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_bb2a4.dir/build.make CMakeFiles/cmTC_bb2a4.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FKgOWu'
+        Building CXX object CMakeFiles/cmTC_bb2a4.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WDOUBLE_PROMOTION  -std=gnu++20   -Wdouble-promotion -o CMakeFiles/cmTC_bb2a4.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FKgOWu/src.cxx
+        Linking CXX executable cmTC_bb2a4
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_bb2a4.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_bb2a4.dir/src.cxx.o -o cmTC_bb2a4 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FKgOWu'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:57 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WRANGE_LOOP_ANALYSIS"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-eFtzwS"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-eFtzwS"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WRANGE_LOOP_ANALYSIS"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-eFtzwS'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_0a6ab/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_0a6ab.dir/build.make CMakeFiles/cmTC_0a6ab.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-eFtzwS'
+        Building CXX object CMakeFiles/cmTC_0a6ab.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WRANGE_LOOP_ANALYSIS  -std=gnu++20   -Wrange-loop-analysis -o CMakeFiles/cmTC_0a6ab.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-eFtzwS/src.cxx
+        c++: error: unrecognized command-line option '-Wrange-loop-analysis'
+        gmake[1]: *** [CMakeFiles/cmTC_0a6ab.dir/build.make:78: CMakeFiles/cmTC_0a6ab.dir/src.cxx.o] Error 1
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-eFtzwS'
+        gmake: *** [Makefile:127: cmTC_0a6ab/fast] Error 2
+        
+      exitCode: 2
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:58 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WUNDEF"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Q6bv6A"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Q6bv6A"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WUNDEF"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Q6bv6A'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c819e/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_c819e.dir/build.make CMakeFiles/cmTC_c819e.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Q6bv6A'
+        Building CXX object CMakeFiles/cmTC_c819e.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WUNDEF  -std=gnu++20   -Wundef -o CMakeFiles/cmTC_c819e.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Q6bv6A/src.cxx
+        Linking CXX executable cmTC_c819e
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_c819e.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_c819e.dir/src.cxx.o -o cmTC_c819e 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-Q6bv6A'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/usr/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - "build-recomp/_deps/toml11-src/CMakeLists.txt:59 (check_cxx_compiler_flag)"
+    checks:
+      - "Performing Test TOML11_COMPILER_SUPPORTS_WSHADOW"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-7SatUC"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-7SatUC"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+    buildResult:
+      variable: "TOML11_COMPILER_SUPPORTS_WSHADOW"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-7SatUC'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_82d38/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_82d38.dir/build.make CMakeFiles/cmTC_82d38.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-7SatUC'
+        Building CXX object CMakeFiles/cmTC_82d38.dir/src.cxx.o
+        /usr/bin/c++ -DTOML11_COMPILER_SUPPORTS_WSHADOW  -std=gnu++20   -Wshadow -o CMakeFiles/cmTC_82d38.dir/src.cxx.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-7SatUC/src.cxx
+        Linking CXX executable cmTC_82d38
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_82d38.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_82d38.dir/src.cxx.o -o cmTC_82d38 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-7SatUC'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:133 (check_include_file)"
+    checks:
+      - "Looking for unistd.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-NdtD8b"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-NdtD8b"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_UNISTD_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-NdtD8b'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_e1250/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_e1250.dir/build.make CMakeFiles/cmTC_e1250.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-NdtD8b'
+        Building C object CMakeFiles/cmTC_e1250.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_e1250.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-NdtD8b/CheckIncludeFile.c
+        Linking C executable cmTC_e1250
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_e1250.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_e1250.dir/CheckIncludeFile.c.o -o cmTC_e1250 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-NdtD8b'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:134 (check_include_file)"
+    checks:
+      - "Looking for sys/types.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-6eg53j"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-6eg53j"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_SYS_TYPES_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-6eg53j'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_cb803/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_cb803.dir/build.make CMakeFiles/cmTC_cb803.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-6eg53j'
+        Building C object CMakeFiles/cmTC_cb803.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_cb803.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-6eg53j/CheckIncludeFile.c
+        Linking C executable cmTC_cb803
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_cb803.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_cb803.dir/CheckIncludeFile.c.o -o cmTC_cb803 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-6eg53j'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:135 (check_include_file)"
+    checks:
+      - "Looking for malloc.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-yPHQkP"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-yPHQkP"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_MALLOC_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-yPHQkP'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_0edf2/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_0edf2.dir/build.make CMakeFiles/cmTC_0edf2.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-yPHQkP'
+        Building C object CMakeFiles/cmTC_0edf2.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_0edf2.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-yPHQkP/CheckIncludeFile.c
+        Linking C executable cmTC_0edf2
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_0edf2.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_0edf2.dir/CheckIncludeFile.c.o -o cmTC_0edf2 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-yPHQkP'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:136 (check_include_file)"
+    checks:
+      - "Looking for stdint.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FcXnFB"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FcXnFB"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_STDINT_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FcXnFB'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_14c42/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_14c42.dir/build.make CMakeFiles/cmTC_14c42.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FcXnFB'
+        Building C object CMakeFiles/cmTC_14c42.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_14c42.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FcXnFB/CheckIncludeFile.c
+        Linking C executable cmTC_14c42
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_14c42.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_14c42.dir/CheckIncludeFile.c.o -o cmTC_14c42 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-FcXnFB'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:137 (check_include_file)"
+    checks:
+      - "Looking for inttypes.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-pfYdAX"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-pfYdAX"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_INTYPES_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-pfYdAX'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_37339/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_37339.dir/build.make CMakeFiles/cmTC_37339.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-pfYdAX'
+        Building C object CMakeFiles/cmTC_37339.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_37339.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-pfYdAX/CheckIncludeFile.c
+        Linking C executable cmTC_37339
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_37339.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_37339.dir/CheckIncludeFile.c.o -o cmTC_37339 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-pfYdAX'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:138 (check_include_file)"
+    checks:
+      - "Looking for stddef.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-15F5Qv"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-15F5Qv"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_STDDEF_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-15F5Qv'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_30e91/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_30e91.dir/build.make CMakeFiles/cmTC_30e91.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-15F5Qv'
+        Building C object CMakeFiles/cmTC_30e91.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_30e91.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-15F5Qv/CheckIncludeFile.c
+        Linking C executable cmTC_30e91
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_30e91.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_30e91.dir/CheckIncludeFile.c.o -o cmTC_30e91 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-15F5Qv'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:139 (check_include_file)"
+    checks:
+      - "Looking for fcntl.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vBvWrH"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vBvWrH"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_FCNTL_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vBvWrH'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_158a8/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_158a8.dir/build.make CMakeFiles/cmTC_158a8.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vBvWrH'
+        Building C object CMakeFiles/cmTC_158a8.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_158a8.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vBvWrH/CheckIncludeFile.c
+        Linking C executable cmTC_158a8
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_158a8.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_158a8.dir/CheckIncludeFile.c.o -o cmTC_158a8 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-vBvWrH'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:140 (check_include_file)"
+    checks:
+      - "Looking for sys/stat.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-SiEKtF"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-SiEKtF"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_SYS_STAT_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-SiEKtF'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_3d85c/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_3d85c.dir/build.make CMakeFiles/cmTC_3d85c.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-SiEKtF'
+        Building C object CMakeFiles/cmTC_3d85c.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_3d85c.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-SiEKtF/CheckIncludeFile.c
+        Linking C executable cmTC_3d85c
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_3d85c.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_3d85c.dir/CheckIncludeFile.c.o -o cmTC_3d85c 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-SiEKtF'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:141 (check_include_file)"
+    checks:
+      - "Looking for stdafx.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tXOEgz"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tXOEgz"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_STDAFX_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tXOEgz'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_4991c/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_4991c.dir/build.make CMakeFiles/cmTC_4991c.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tXOEgz'
+        Building C object CMakeFiles/cmTC_4991c.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_4991c.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tXOEgz/CheckIncludeFile.c
+        /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tXOEgz/CheckIncludeFile.c:1:10: fatal error: stdafx.h: No such file or directory
+            1 | #include <stdafx.h>
+              |          ^~~~~~~~~~
+        compilation terminated.
+        gmake[1]: *** [CMakeFiles/cmTC_4991c.dir/build.make:78: CMakeFiles/cmTC_4991c.dir/CheckIncludeFile.c.o] Error 1
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-tXOEgz'
+        gmake: *** [Makefile:127: cmTC_4991c/fast] Error 2
+        
+      exitCode: 2
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIncludeFile.cmake:90 (try_compile)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:143 (check_include_file)"
+    checks:
+      - "Looking for sys/mman.h"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-75ojqC"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-75ojqC"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_SYS_MMAN_H"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-75ojqC'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_6b0e1/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_6b0e1.dir/build.make CMakeFiles/cmTC_6b0e1.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-75ojqC'
+        Building C object CMakeFiles/cmTC_6b0e1.dir/CheckIncludeFile.c.o
+        /usr/bin/cc   -std=gnu99 -o CMakeFiles/cmTC_6b0e1.dir/CheckIncludeFile.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-75ojqC/CheckIncludeFile.c
+        Linking C executable cmTC_6b0e1
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_6b0e1.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_6b0e1.dir/CheckIncludeFile.c.o -o cmTC_6b0e1 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-75ojqC'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckCSourceCompiles.cmake:52 (cmake_check_source_compiles)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:149 (check_c_source_compiles)"
+    checks:
+      - "Performing Test HAVE_UINTPTR_T"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-DsFfKf"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-DsFfKf"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_UINTPTR_T"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-DsFfKf'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_8983e/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_8983e.dir/build.make CMakeFiles/cmTC_8983e.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-DsFfKf'
+        Building C object CMakeFiles/cmTC_8983e.dir/src.c.o
+        /usr/bin/cc -DHAVE_UINTPTR_T  -std=gnu99 -o CMakeFiles/cmTC_8983e.dir/src.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-DsFfKf/src.c
+        Linking C executable cmTC_8983e
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_8983e.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_8983e.dir/src.c.o -o cmTC_8983e 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-DsFfKf'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckCSourceCompiles.cmake:52 (cmake_check_source_compiles)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:156 (check_c_source_compiles)"
+    checks:
+      - "Performing Test HAVE_INTPTR_T"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-AtHsz8"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-AtHsz8"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_INTPTR_T"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-AtHsz8'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_4b2c1/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_4b2c1.dir/build.make CMakeFiles/cmTC_4b2c1.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-AtHsz8'
+        Building C object CMakeFiles/cmTC_4b2c1.dir/src.c.o
+        /usr/bin/cc -DHAVE_INTPTR_T  -std=gnu99 -o CMakeFiles/cmTC_4b2c1.dir/src.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-AtHsz8/src.c
+        Linking C executable cmTC_4b2c1
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_4b2c1.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_4b2c1.dir/src.c.o -o cmTC_4b2c1 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-AtHsz8'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckCSourceCompiles.cmake:52 (cmake_check_source_compiles)"
+      - "build-recomp/_deps/libdwarf-src/CMakeLists.txt:166 (check_c_source_compiles)"
+    checks:
+      - "Performing Test HAVE_FULL_MMAP"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-lCzGF7"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-lCzGF7"
+    cmakeVariables:
+      CMAKE_C_FLAGS: ""
+      CMAKE_C_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/libdwarf-src/cmake"
+    buildResult:
+      variable: "HAVE_FULL_MMAP"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-lCzGF7'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_41fbb/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_41fbb.dir/build.make CMakeFiles/cmTC_41fbb.dir/build
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-lCzGF7'
+        Building C object CMakeFiles/cmTC_41fbb.dir/src.c.o
+        /usr/bin/cc -DHAVE_FULL_MMAP  -std=gnu99 -o CMakeFiles/cmTC_41fbb.dir/src.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-lCzGF7/src.c
+        Linking C executable cmTC_41fbb
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_41fbb.dir/link.txt --verbose=1
+        /usr/bin/cc CMakeFiles/cmTC_41fbb.dir/src.c.o -o cmTC_41fbb 
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/CMakeFiles/CMakeScratch/TryCompile-lCzGF7'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:138 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:266 (_ipo_run_language_check)"
+      - "ps2xRuntime/cmake/ReleaseMode.cmake:3 (check_ipo_supported)"
+      - "ps2xRecomp/CMakeLists.txt:133 (include)"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin"
+    buildResult:
+      variable: "_IPO_LANGUAGE_CHECK_RESULT"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile
+        /usr/bin/cmake -S/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src -B/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin --check-build-system CMakeFiles/Makefile.cmake 0
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin//CMakeFiles/progress.marks
+        /usr/bin/gmake  -f CMakeFiles/Makefile2 all
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/depend
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/depend.internal".
+        Scanning dependencies of target foo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/build
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 25%] Building CXX object CMakeFiles/foo.dir/foo.cpp.o
+        /usr/bin/c++   -flto=auto -fno-fat-lto-objects -o CMakeFiles/foo.dir/foo.cpp.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src/foo.cpp
+        [ 50%] Linking CXX static library libfoo.a
+        /usr/bin/cmake -P CMakeFiles/foo.dir/cmake_clean_target.cmake
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/foo.dir/link.txt --verbose=1
+        "/usr/bin/gcc-ar-13" cr libfoo.a CMakeFiles/foo.dir/foo.cpp.o
+        "/usr/bin/gcc-ranlib-13" libfoo.a
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 50%] Built target foo
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/depend
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/depend.internal".
+        Scanning dependencies of target boo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/build
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 75%] Building CXX object CMakeFiles/boo.dir/main.cpp.o
+        /usr/bin/c++   -flto=auto -fno-fat-lto-objects -o CMakeFiles/boo.dir/main.cpp.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src/main.cpp
+        [100%] Linking CXX executable boo
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/boo.dir/link.txt --verbose=1
+        /usr/bin/c++ -flto=auto -fno-fat-lto-objects CMakeFiles/boo.dir/main.cpp.o -o boo  libfoo.a 
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [100%] Built target boo
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles 0
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:138 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:266 (_ipo_run_language_check)"
+      - "ps2xRuntime/cmake/ReleaseMode.cmake:3 (check_ipo_supported)"
+      - "ps2xRecomp/CMakeLists.txt:133 (include)"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin"
+    buildResult:
+      variable: "_IPO_LANGUAGE_CHECK_RESULT"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile
+        /usr/bin/cmake -S/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src -B/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin --check-build-system CMakeFiles/Makefile.cmake 0
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin//CMakeFiles/progress.marks
+        /usr/bin/gmake  -f CMakeFiles/Makefile2 all
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/depend
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/depend.internal".
+        Scanning dependencies of target foo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/build
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 25%] Building C object CMakeFiles/foo.dir/foo.c.o
+        /usr/bin/cc   -flto=auto -fno-fat-lto-objects -o CMakeFiles/foo.dir/foo.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src/foo.c
+        [ 50%] Linking C static library libfoo.a
+        /usr/bin/cmake -P CMakeFiles/foo.dir/cmake_clean_target.cmake
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/foo.dir/link.txt --verbose=1
+        "/usr/bin/gcc-ar-13" cr libfoo.a CMakeFiles/foo.dir/foo.c.o
+        "/usr/bin/gcc-ranlib-13" libfoo.a
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 50%] Built target foo
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/depend
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/depend.internal".
+        Scanning dependencies of target boo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/build
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 75%] Building C object CMakeFiles/boo.dir/main.c.o
+        /usr/bin/cc   -flto=auto -fno-fat-lto-objects -o CMakeFiles/boo.dir/main.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src/main.c
+        [100%] Linking C executable boo
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/boo.dir/link.txt --verbose=1
+        /usr/bin/cc -flto=auto -fno-fat-lto-objects CMakeFiles/boo.dir/main.c.o -o boo  libfoo.a 
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [100%] Built target boo
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles 0
+        
+      exitCode: 0
+...
+
+---
+events:
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:138 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:266 (_ipo_run_language_check)"
+      - "ps2xRuntime/cmake/ReleaseMode.cmake:5 (check_ipo_supported)"
+      - "ps2xRecomp/CMakeLists.txt:133 (include)"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin"
+    buildResult:
+      variable: "_IPO_LANGUAGE_CHECK_RESULT"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/cmake -S/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src -B/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin --check-build-system CMakeFiles/Makefile.cmake 0
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin//CMakeFiles/progress.marks
+        /usr/bin/gmake  -f CMakeFiles/Makefile2 all
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/depend.internal".
+        Scanning dependencies of target foo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 25%] Building CXX object CMakeFiles/foo.dir/foo.cpp.o
+        /usr/bin/c++   -flto=auto -fno-fat-lto-objects -o CMakeFiles/foo.dir/foo.cpp.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src/foo.cpp
+        [ 50%] Linking CXX static library libfoo.a
+        /usr/bin/cmake -P CMakeFiles/foo.dir/cmake_clean_target.cmake
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/foo.dir/link.txt --verbose=1
+        "/usr/bin/gcc-ar-13" cr libfoo.a CMakeFiles/foo.dir/foo.cpp.o
+        "/usr/bin/gcc-ranlib-13" libfoo.a
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 50%] Built target foo
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/depend.internal".
+        Scanning dependencies of target boo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 75%] Building CXX object CMakeFiles/boo.dir/main.cpp.o
+        /usr/bin/c++   -flto=auto -fno-fat-lto-objects -o CMakeFiles/boo.dir/main.cpp.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src/main.cpp
+        [100%] Linking CXX executable boo
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/boo.dir/link.txt --verbose=1
+        /usr/bin/c++ -flto=auto -fno-fat-lto-objects CMakeFiles/boo.dir/main.cpp.o -o boo  libfoo.a 
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [100%] Built target boo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles 0
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:138 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:266 (_ipo_run_language_check)"
+      - "ps2xRuntime/cmake/ReleaseMode.cmake:5 (check_ipo_supported)"
+      - "ps2xRecomp/CMakeLists.txt:133 (include)"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin"
+    buildResult:
+      variable: "_IPO_LANGUAGE_CHECK_RESULT"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/cmake -S/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src -B/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin --check-build-system CMakeFiles/Makefile.cmake 0
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin//CMakeFiles/progress.marks
+        /usr/bin/gmake  -f CMakeFiles/Makefile2 all
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/depend.internal".
+        Scanning dependencies of target foo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 25%] Building C object CMakeFiles/foo.dir/foo.c.o
+        /usr/bin/cc   -flto=auto -fno-fat-lto-objects -o CMakeFiles/foo.dir/foo.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src/foo.c
+        [ 50%] Linking C static library libfoo.a
+        /usr/bin/cmake -P CMakeFiles/foo.dir/cmake_clean_target.cmake
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/foo.dir/link.txt --verbose=1
+        "/usr/bin/gcc-ar-13" cr libfoo.a CMakeFiles/foo.dir/foo.c.o
+        "/usr/bin/gcc-ranlib-13" libfoo.a
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 50%] Built target foo
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/depend.internal".
+        Scanning dependencies of target boo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 75%] Building C object CMakeFiles/boo.dir/main.c.o
+        /usr/bin/cc   -flto=auto -fno-fat-lto-objects -o CMakeFiles/boo.dir/main.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src/main.c
+        [100%] Linking C executable boo
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/boo.dir/link.txt --verbose=1
+        /usr/bin/cc -flto=auto -fno-fat-lto-objects CMakeFiles/boo.dir/main.c.o -o boo  libfoo.a 
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [100%] Built target boo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles 0
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        
+      exitCode: 0
+...
+
+---
+events:
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:138 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:266 (_ipo_run_language_check)"
+      - "ps2xRuntime/cmake/ReleaseMode.cmake:5 (check_ipo_supported)"
+      - "ps2xRecomp/CMakeLists.txt:133 (include)"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin"
+    buildResult:
+      variable: "_IPO_LANGUAGE_CHECK_RESULT"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/cmake -S/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src -B/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin --check-build-system CMakeFiles/Makefile.cmake 0
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin//CMakeFiles/progress.marks
+        /usr/bin/gmake  -f CMakeFiles/Makefile2 all
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/foo.dir/depend.internal".
+        Scanning dependencies of target foo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 25%] Building CXX object CMakeFiles/foo.dir/foo.cpp.o
+        /usr/bin/c++   -flto=auto -fno-fat-lto-objects -o CMakeFiles/foo.dir/foo.cpp.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src/foo.cpp
+        [ 50%] Linking CXX static library libfoo.a
+        /usr/bin/cmake -P CMakeFiles/foo.dir/cmake_clean_target.cmake
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/foo.dir/link.txt --verbose=1
+        "/usr/bin/gcc-ar-13" cr libfoo.a CMakeFiles/foo.dir/foo.cpp.o
+        "/usr/bin/gcc-ranlib-13" libfoo.a
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 50%] Built target foo
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles/boo.dir/depend.internal".
+        Scanning dependencies of target boo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [ 75%] Building CXX object CMakeFiles/boo.dir/main.cpp.o
+        /usr/bin/c++   -flto=auto -fno-fat-lto-objects -o CMakeFiles/boo.dir/main.cpp.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/src/main.cpp
+        [100%] Linking CXX executable boo
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/boo.dir/link.txt --verbose=1
+        /usr/bin/c++ -flto=auto -fno-fat-lto-objects CMakeFiles/boo.dir/main.cpp.o -o boo  libfoo.a 
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        [100%] Built target boo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin/CMakeFiles 0
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-CXX/bin'
+        
+      exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:138 (try_compile)"
+      - "/usr/share/cmake-3.28/Modules/CheckIPOSupported.cmake:266 (_ipo_run_language_check)"
+      - "ps2xRuntime/cmake/ReleaseMode.cmake:5 (check_ipo_supported)"
+      - "ps2xRecomp/CMakeLists.txt:133 (include)"
+    directories:
+      source: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src"
+      binary: "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin"
+    buildResult:
+      variable: "_IPO_LANGUAGE_CHECK_RESULT"
+      cached: true
+      stdout: |
+        Change Dir: '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile
+        gmake[1]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/cmake -S/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src -B/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin --check-build-system CMakeFiles/Makefile.cmake 0
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin//CMakeFiles/progress.marks
+        /usr/bin/gmake  -f CMakeFiles/Makefile2 all
+        gmake[2]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/foo.dir/depend.internal".
+        Scanning dependencies of target foo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/foo.dir/build.make CMakeFiles/foo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 25%] Building C object CMakeFiles/foo.dir/foo.c.o
+        /usr/bin/cc   -flto=auto -fno-fat-lto-objects -o CMakeFiles/foo.dir/foo.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src/foo.c
+        [ 50%] Linking C static library libfoo.a
+        /usr/bin/cmake -P CMakeFiles/foo.dir/cmake_clean_target.cmake
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/foo.dir/link.txt --verbose=1
+        "/usr/bin/gcc-ar-13" cr libfoo.a CMakeFiles/foo.dir/foo.c.o
+        "/usr/bin/gcc-ranlib-13" libfoo.a
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 50%] Built target foo
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/depend
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        cd /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin && /usr/bin/cmake -E cmake_depends "Unix Makefiles" /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/DependInfo.cmake
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/DependInfo.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/depend.internal".
+        Dependee "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/CMakeDirectoryInformation.cmake" is newer than depender "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles/boo.dir/depend.internal".
+        Scanning dependencies of target boo
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/gmake  -f CMakeFiles/boo.dir/build.make CMakeFiles/boo.dir/build
+        gmake[3]: Entering directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [ 75%] Building C object CMakeFiles/boo.dir/main.c.o
+        /usr/bin/cc   -flto=auto -fno-fat-lto-objects -o CMakeFiles/boo.dir/main.c.o -c /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/src/main.c
+        [100%] Linking C executable boo
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/boo.dir/link.txt --verbose=1
+        /usr/bin/cc -flto=auto -fno-fat-lto-objects CMakeFiles/boo.dir/main.c.o -o boo  libfoo.a 
+        gmake[3]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        [100%] Built target boo
+        gmake[2]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        /usr/bin/cmake -E cmake_progress_start /home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin/CMakeFiles 0
+        gmake[1]: Leaving directory '/home/j/git/halogen/vendor/PS2Recomp/build-recomp/ps2xRecomp/CMakeFiles/_CMakeLTOTest-C/bin'
+        
+      exitCode: 0
+...

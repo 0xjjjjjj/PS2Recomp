@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cfenv>
+#include <atomic> // [tmp] r7a item 1a
 #include <iostream> // [tmp] r3a item 1
 #include <cmath>
 #include <cstdio>
@@ -115,6 +116,7 @@ void VU1Interpreter::resetScheduler()
     m_stopRequested = false;
     m_pendingHaltD = false;
     m_pendingHaltT = false;
+    m_codeUsesMacStatus = true; // [tmp] r5s13 conservative until a scan says otherwise
 }
 
 void VU1Interpreter::reset()
@@ -132,11 +134,31 @@ float VU1Interpreter::broadcast(const float *vf, uint8_t bc)
     return normalizeOperand(vf[bc & 3u]);
 }
 
+// [tmp] r7a item 1a (round 5): does CoN's VU1 ever see exponent-255 (host Inf/NaN)
+// operands, given normalizeOperand clamps them? Armed with HALOGEN_R7A=1.
+static std::atomic<unsigned long long> g_tmpR7aNormCalls{0};
+static std::atomic<unsigned long long> g_tmpR7aExp255{0};
+static const bool g_tmpR7aOn = std::getenv("HALOGEN_R7A") != nullptr;
+
 float VU1Interpreter::normalizeOperand(float value) const
 {
     uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
     const uint32_t exponent = (bits >> 23) & 0xFFu;
+    if (g_tmpR7aOn)
+    {
+        unsigned long long n = g_tmpR7aNormCalls.fetch_add(1, std::memory_order_relaxed);
+        if ((n & 0xFFFFFFu) == 0)
+            std::fprintf(stderr, "[tmp] r7a norm-calls=%llu exp255=%llu vu=%d\n", n,
+                         g_tmpR7aExp255.load(std::memory_order_relaxed), (int)m_unit);
+        if (exponent == 0xFFu)
+        {
+            unsigned long long c = g_tmpR7aExp255.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (c <= 20)
+                std::fprintf(stderr, "[tmp] r7a exp255 operand #%llu bits=%#08x vu=%d\n", c, bits,
+                             (int)m_unit);
+        }
+    }
     if (exponent == 0u)
     {
         bits &= 0x80000000u;
@@ -182,11 +204,37 @@ uint32_t VU1Interpreter::microAddressMask() const
     return m_unit == Unit::VU1 ? 0x3FFFu : 0x0FFFu;
 }
 
+// [tmp] r5s8d item 8 A8 (2026-12-24, KEPT after two scored runs 0.4338/0.4339 vs the
+// 0.1294-0.1354 control band): the stale-value backup that delaysNextBranchRead writes
+// keep for branch reads made the mscal 0xf0 palette sweep's IBNE exit (I2==I3) unreachable,
+// so the sweep ran forever and kept rewriting staging with record-family palette data.
+// Fresh I-register reads are now the default; HALOGEN_VU_BRBACK=1 restores upstream.
+static const int g_tmpBrBackOff = [] {
+    const char *e = std::getenv("HALOGEN_VU_BRBACK");
+    return (e && e[0] == '1') ? 0 : 1;
+}();
+
+// [tmp] r5s13 item 11: FMAC flag elision. MAC/STATUS are only read by the
+// lower ops FSEQ/FSAND/FSOR/FMEQ/FMAND/FMOR (opHi 0x14/0x16/0x17/0x18/0x1A/
+// 0x1B); branches read VI only. A code image without those ops can skip the
+// whole flag machinery. HALOGEN_VUFLAG=1 skips the sticky recompute and the
+// flag-pipeline push; =2 also skips the exact long-double result path (values
+// then come from normalizeResult, which clamps subnormals/inf the same way).
+static const int g_tmpFlagElide = [] {
+    const char *e = std::getenv("HALOGEN_VUFLAG");
+    return (e && e[0] == '1') ? 1 : (e && e[0] == '2') ? 2 : 0;
+}();
+static uint64_t g_tmpFlagElideSkips = 0;
+static uint64_t g_tmpFlagElideExactSkips = 0;
+static uint64_t g_tmpProgNoConsumers = 0;
+static uint64_t g_tmpProgWithConsumers = 0;
+static uint64_t g_tmpRebuilds = 0;
+
 int32_t VU1Interpreter::readBranchVi(uint8_t reg) const
 {
     if (reg == 0u)
         return 0;
-    if (m_viBranchBackupValid &&
+    if (!g_tmpBrBackOff && m_viBranchBackupValid &&
         m_viBranchBackupReg == reg)
     {
         return m_viBranchBackupValue;
@@ -260,6 +308,14 @@ void VU1Interpreter::normalizeFmacResult(float *result, uint8_t dest,
             continue;
 
         long double exactResult = 0.0L;
+        if (!m_codeUsesMacStatus && g_tmpFlagElide >= 2)
+        { // [tmp] r5s13 item 11 stage 2: flags are dead, clamp from the float
+        // result instead of recomputing everything in long double.
+            uint32_t f = 0;
+            result[component] = normalizeResult(result[component], f);
+            ++g_tmpFlagElideExactSkips;
+            continue;
+        }
         if (calculateFmacExactResult(component, exactResult))
         {
             laneFlags[component] = normalizeFmacExactResult(result[component], exactResult);
@@ -600,7 +656,10 @@ void VU1Interpreter::applyFmacDest(float *dst, float *result, uint8_t dest)
 {
     uint8_t laneFlags[4]{};
     normalizeFmacResult(result, dest, laneFlags);
-    updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
+    if (m_codeUsesMacStatus || g_tmpFlagElide == 0)
+        updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
+    else
+        ++g_tmpFlagElideSkips; // [tmp] r5s13 item 11
     applyDest(dst, result, dest);
 }
 
@@ -608,7 +667,10 @@ void VU1Interpreter::applyFmacDestAcc(float *result, uint8_t dest)
 {
     uint8_t laneFlags[4]{};
     normalizeFmacResult(result, dest, laneFlags);
-    updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
+    if (m_codeUsesMacStatus || g_tmpFlagElide == 0)
+        updateFmacFlags(laneFlags, dest, calculateFmacProductSticky(dest));
+    else
+        ++g_tmpFlagElideSkips; // [tmp] r5s13 item 11
     applyDestAcc(result, dest);
 }
 
@@ -924,6 +986,7 @@ void VU1Interpreter::commitReadyPipelines()
         }
         write = {};
     }
+
 }
 
 void VU1Interpreter::progressXgkick()
@@ -935,27 +998,36 @@ void VU1Interpreter::progressXgkick()
     while (m_xgkick.active && m_xgkick.cycleCredit >= 2u)
     {
         m_xgkick.cycleCredit -= 2u;
-        if (m_xgkick.copiedBytes > XgkickPipeline::kBufferSize - 16u)
-        {
-            // [tmp] Task 1: tag XGKICK overflow so it can be told apart from
-            // decoder-reserved reports (both log instruction=0xfffffffb).
-            TMP_LOG("[tmp] VU1 XGKICK overflow(copied) f=" << g_vifLogFrame
-                            << " pc=0x" << std::hex << m_state.pc
-                            << " copied=0x" << m_xgkick.copiedBytes
-                            << " src=0x" << m_xgkick.sourceAddress
-                            << " dataSz=0x" << m_activeVuDataSize << std::dec << '\n');
-            reportReservedInstruction(false, 0xFFFFFFFBu);
-            m_xgkick.active = false;
-            return;
-        }
-
+            // Oversized transfers: hardware keeps streaming the packet, it does
+            // not kill the microprogram. Flush the chunk copied so far and
+            // continue in a fresh buffer (r5.9 A1: the old kill set
+            // m_stopRequested, which resume() never cleared, so every MSCNT
+            // resume after an overflow was a dead no-op until the next MSCAL.
+            // This removed the 3864-event reserved storm; measured later the
+            // same day: the ef~1750-3750 crawl is NOT caused by this - it is
+            // VU1 interpreter throughput inside reloadDMA, see QUEUE 5a A17).
+            if (m_xgkick.copiedBytes + 16u > XgkickPipeline::kBufferSize)
+            {
+                if (m_xgkick.copiedBytes > 0u)
+                {
+                    submitXgkickChunk(m_xgkick.copiedBytes);
+                    if (m_xgkick.currentTagEnd != 0u &&
+                        m_xgkick.currentTagEnd > m_xgkick.copiedBytes)
+                        m_xgkick.currentTagEnd -= m_xgkick.copiedBytes;
+                    else
+                        m_xgkick.currentTagEnd = 0u;
+                }
+                m_xgkick.copiedBytes = 0u;
+            }
         const uint32_t qwordOffset = m_xgkick.copiedBytes;
         for (uint32_t i = 0; i < 16u; ++i)
         {
-            const uint32_t source = (m_xgkick.sourceAddress + m_xgkick.copiedBytes + i) % m_activeVuDataSize;
+                const uint32_t source =
+                    (m_xgkick.sourceAddress + m_xgkick.streamBytes + i) % m_activeVuDataSize;
             m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
         }
         m_xgkick.copiedBytes += 16u;
+            m_xgkick.streamBytes += 16u;
 
         if (m_xgkick.currentTagEnd == 0u)
         {
@@ -981,19 +1053,6 @@ void VU1Interpreter::progressXgkick()
                 return;
             }
 
-            if (tagBytes > XgkickPipeline::kBufferSize - qwordOffset)
-            {
-                // [tmp] Task 1: tag XGKICK overflow (see overflow(copied) above).
-                TMP_LOG("[tmp] VU1 XGKICK overflow(tag) f=" << g_vifLogFrame
-                                << " pc=0x" << std::hex << m_state.pc
-                                << " tagBytes=0x" << tagBytes
-                                << " nloop=0x" << nloop << " fmt=" << std::dec << static_cast<int>(format)
-                                << " nreg=" << static_cast<int>(nreg)
-                                << " qwoff=0x" << std::hex << qwordOffset << std::dec << '\n');
-                reportReservedInstruction(false, 0xFFFFFFFBu);
-                m_xgkick.active = false;
-                return;
-            }
             m_xgkick.currentTagEnd = qwordOffset + static_cast<uint32_t>(tagBytes);
             m_xgkick.currentTagEop = ((tagLo >> 15) & 1u) != 0u;
             if (m_xgkick.currentTagEop)
@@ -1019,11 +1078,20 @@ void VU1Interpreter::finishXgkick()
     if (!m_xgkick.active)
         return;
 
-    if (m_activeMemory)
-        m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
-    else if (m_activeGs)
-        m_activeGs->processGIFPacket(m_xgkick.packet.data(), m_xgkick.totalBytes);
+    // With chunked streaming the earlier chunks were already submitted at their
+    // buffer boundaries; only the final partial chunk remains here.
+    submitXgkickChunk(m_xgkick.copiedBytes);
     m_xgkick.active = false;
+}
+
+void VU1Interpreter::submitXgkickChunk(uint32_t sizeBytes)
+{
+    if (sizeBytes == 0u)
+        return;
+    if (m_activeMemory)
+        m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), sizeBytes);
+    else if (m_activeGs)
+        m_activeGs->processGIFPacket(m_xgkick.packet.data(), sizeBytes);
 }
 
 void VU1Interpreter::startXgkick(uint32_t qwordAddress)
@@ -1778,6 +1846,41 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
     const uint32_t pairCount = std::min<uint32_t>(codeSize / 8u, kMaxDecodedPairs);
     for (uint32_t i = 0; i < pairCount; ++i)
         m_decodedCodeCache[i] = decodeInstructionPair(vuCode, i * 8u);
+
+    { // [tmp] r5s13 item 11: scan the whole image (not just cached pairs) for
+    // MAC/STATUS consumers; an iBit pair carries an immediate in the lower word.
+        bool usesMac = false;
+        for (uint32_t off = 0; off + 8u <= codeSize && !usesMac; off += 8u)
+        {
+            uint32_t lo = 0, up = 0;
+            std::memcpy(&lo, vuCode + off, 4);
+            std::memcpy(&up, vuCode + off + 4u, 4);
+            if ((up & 0x80000000u) != 0u)
+                continue;
+            const uint32_t opHi = (lo >> 25) & 0x7Fu;
+            switch (opHi)
+            {
+            case 0x14: case 0x16: case 0x17:
+            case 0x18: case 0x1A: case 0x1B:
+                usesMac = true;
+                break;
+            default:
+                break;
+            }
+        }
+        m_codeUsesMacStatus = usesMac;
+        if (usesMac)
+            ++g_tmpProgWithConsumers;
+        else
+            ++g_tmpProgNoConsumers;
+        if ((++g_tmpRebuilds & 0x3FFu) == 0u)
+            std::fprintf(stderr,
+                        "[tmp] r5s13 progs noCons=%llu cons=%llu skips=%llu exactSkips=%llu\n",
+                        static_cast<unsigned long long>(g_tmpProgNoConsumers),
+                        static_cast<unsigned long long>(g_tmpProgWithConsumers),
+                        static_cast<unsigned long long>(g_tmpFlagElideSkips),
+                        static_cast<unsigned long long>(g_tmpFlagElideExactSkips));
+    }
 
     m_cachedVuCode = vuCode;
     m_cachedMemory = memory;

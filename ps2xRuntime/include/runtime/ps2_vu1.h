@@ -184,6 +184,7 @@ private:
         uint32_t sourceAddress = 0;
         uint32_t totalBytes = 0;
         uint32_t copiedBytes = 0;
+        uint32_t streamBytes = 0; // bytes consumed from the source across chunk flushes
         uint32_t currentTagEnd = 0;
         uint32_t cycleCredit = 0;
         uint64_t issueCycle = 0;
@@ -208,6 +209,9 @@ private:
     uint32_t m_cachedCodeSize = 0;
     uint64_t m_cachedCodeGeneration = 0;
     bool m_decodedCodeCacheValid = false;
+    // [tmp] r5s13 item 11: false while the live VU code image contains no
+    // instruction that reads MAC/STATUS, so FMAC flag bookkeeping is dead.
+    bool m_codeUsesMacStatus = true;
 
     std::array<FlagPipelineEntry, kMaxFlagEntries> m_flagPipeline{};
     ScalarPipelineEntry m_fdiv{};
@@ -283,6 +287,7 @@ private:
     void flushPipelines();
     void progressXgkick();
     void finishXgkick();
+    void submitXgkickChunk(uint32_t sizeBytes);
     uint64_t calculatePairReadyCycle(const DecodedInstructionPair &decoded) const;
     void markPairWrites(const DecodedInstructionPair &decoded);
     bool pipelinesPending() const;

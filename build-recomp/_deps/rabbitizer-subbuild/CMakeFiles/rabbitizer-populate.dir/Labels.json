@@ -1,0 +1,46 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/CMakeFiles/rabbitizer-populate"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/CMakeFiles/rabbitizer-populate.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/CMakeFiles/rabbitizer-populate-complete.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-build.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-configure.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-download.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-install.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-mkdir.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-patch.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-test.rule"
+		},
+		{
+			"file" : "/home/j/git/halogen/vendor/PS2Recomp/build-recomp/_deps/rabbitizer-subbuild/rabbitizer-populate-prefix/src/rabbitizer-populate-stamp/rabbitizer-populate-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"rabbitizer-populate"
+		],
+		"name" : "rabbitizer-populate"
+	}
+}

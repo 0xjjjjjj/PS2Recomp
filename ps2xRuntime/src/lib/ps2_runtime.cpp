@@ -25,10 +25,24 @@ int g_tmpVuPcTraceN = 0; // [tmp] r3a item 1: bounded VU1 instruction-path trace
 int g_tmpVuWatchN = 40000; // [tmp] r3a item 1: VU-data write watch in block regions, armed from boot
 int g_tmpVuVfTraceN = 0; // [tmp] r3z3 item 1: bounded VF/ACC write trace, armed per-MSCAL
 uint32_t g_tmpVuMscalPC = 0; // [tmp] r3g: startPC of the current VU1 MSCAL run
-// [tmp] r4d (round 4 item 1): HALOGEN_VU_TRACE_OFF=1 silences every armed VU1 trace,
-// because in the char era those traces fire per executed VU instruction from inside
-// reloadDMA and were measured to dominate host wall time.
-int g_tmpVuTraceOff = std::getenv("HALOGEN_VU_TRACE_OFF") ? 1 : 0;
+// [tmp] r4d (round 4 item 1): VU1 traces fire per executed instruction from inside
+// reloadDMA and were measured to dominate host wall time (~700 MB of log per run).
+// Round 5 item 2 (clean tree): they are now OPT-IN - set HALOGEN_VU_TRACE=1 to arm them.
+int g_tmpVuTraceOff = std::getenv("HALOGEN_VU_TRACE") ? 0 : 1;
+
+// [tmp] r5s7 item 8 A7 (2026-12-24): the 65536-cycle VU1 slice passed at MSCAL
+// start/resume is a halogen-side safety budget; hardware has no cycle budget at
+// MSCAL - the program runs to its natural end. Env-gated so a run can lift it:
+// HALOGEN_VU_SLICE=<cycles>. Default 65536 keeps every existing run identical.
+// Kept as an env-gated knob (item 8 A7); default preserves the old behavior.
+static uint32_t tmpVuSliceCycles()
+{
+    static const uint32_t n = [] {
+        const char *e = std::getenv("HALOGEN_VU_SLICE");
+        return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 65536u;
+    }();
+    return n;
+}
 
 #include <iostream>
 #include <stdexcept>
@@ -786,7 +800,7 @@ bool PS2Runtime::syncCoreSubsystems()
                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
                                      m_vu1.execute(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
-                                                   m_gs, &m_memory, startPC, top, itop, 65536);
+                                                   m_gs, &m_memory, startPC, top, itop, tmpVuSliceCycles()); // [tmp] r5s7
                                      cpuContext->vu0_vpu_stat =
                                          (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                          (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
@@ -804,7 +818,7 @@ bool PS2Runtime::syncCoreSubsystems()
                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
                                      m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                   m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
-                                                  m_gs, &m_memory, top, itop, 65536);
+                                                  m_gs, &m_memory, top, itop, tmpVuSliceCycles()); // [tmp] r5s7
                                      cpuContext->vu0_vpu_stat =
                                          (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                          (m_vu1.state().stoppedByD ? 0x0200u : 0u) |

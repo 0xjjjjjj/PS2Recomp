@@ -749,11 +749,26 @@ __attribute__((weak, noinline, used)) void gsNativeRasterObserve(const uint8_t *
     (void)ofy;
 }
 
+// [tmp] item 4 (2026-12-23): observe-only feed for halogen's PCSX2-format GS
+// dump writer. Fires once per GIF transfer regardless of origin (DMA arbiter
+// or VU1 XGKICK) and packet type, before any early-return path; the weak
+// default is a no-op so other embedders link unchanged. Strong side lives in
+// src/main_headless_render.cpp, gated by HALOGEN_GSDUMP.
+__attribute__((weak, noinline)) void gsGifTransferObserve(const uint8_t *data,
+                                                          uint32_t sizeBytes,
+                                                          uint32_t frame)
+{
+    (void)data;
+    (void)sizeBytes;
+    (void)frame;
+}
+
 void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     if (!data || sizeBytes < 16 || !m_backend)
         return;
+    gsGifTransferObserve(data, sizeBytes, g_vifLogFrame);
     // [tmp] round-2 item 4: the whole-transfer observe call moved into the
     // packed-GIF loop below so each geometry tag arrives with the LIVE context
     // offset its PRIM selected (per-packet ctx), not m_ctx[0] at visit time.
@@ -1071,7 +1086,11 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
             const uint32_t i6Payload = nloop * nreg * 16u;
             if (i6Geom && nloop > 0 && i6Payload <= sizeBytes - offset)
             {
-                i6CaptureTag(tagLo, tagHi, regs, nloop, nreg, data + offset);
+                // [tmp] round 5 item 2 (clean tree): the signature scan + ring + dump ran on every
+                // packed packet by default; now opt-in via HALOGEN_I6CAP=1.
+                static const bool i6CapOn = std::getenv("HALOGEN_I6CAP") != nullptr;
+                if (i6CapOn)
+                    i6CaptureTag(tagLo, tagHi, regs, nloop, nreg, data + offset);
                 // [tmp] round-2 item 4: observe-only feed for halogen's native
                 // rasteriser, stamped with the live context offset this tag
                 // draws in. One synthetic single-tag stream per call.

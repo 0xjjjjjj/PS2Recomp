@@ -590,6 +590,28 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                   }
               }
             }
+            { // [tmp] r8a item 3: one-shot memory dump for the PCSX2 slot-2 oracle
+              // comparison. HALOGEN_ORA=1, first 0x210 kick in f5200-5400 writes
+              // /tmp/ora_ee.bin (32MB rdram) and /tmp/ora_vu1.bin (16KB VU1 data).
+              static bool r8aDone = false;
+              const uint32_t f8a = static_cast<uint32_t>(g_vifLogFrame);
+              if (!r8aDone && startPC == 0x210u && f8a >= 5200u && f8a < 5400u &&
+                  std::getenv("HALOGEN_ORA") != nullptr)
+              {
+                  r8aDone = true;
+                  if (m_rdram)
+                  {
+                      FILE *fe = std::fopen("/tmp/ora_ee.bin", "wb");
+                      if (fe) { std::fwrite(m_rdram, 1, PS2_RAM_SIZE, fe); std::fclose(fe); }
+                  }
+                  if (m_vu1Data)
+                  {
+                      FILE *fv = std::fopen("/tmp/ora_vu1.bin", "wb");
+                      if (fv) { std::fwrite(m_vu1Data, 1, PS2_VU1_DATA_SIZE, fv); std::fclose(fv); }
+                  }
+                  std::fprintf(stderr, "[tmp] r8a dump written f=%u\n", f8a);
+              }
+            }
             { // [tmp] r3t: unconditional MSCAL state line for the DBF double-buffer analysis
                 const uint32_t f4 = static_cast<uint32_t>(g_vifLogFrame);
                 if (f4 >= 4900u && f4 < 5800u)
@@ -1045,6 +1067,61 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                 }
             }
 
+            // [tmp] r10a (item 7): name the VIF1 unpack command whose writes put huge
+            // (exp>=0xB0) words into VU1 data memory. HALOGEN_R10A=1, logging only.
+            static const bool r10a = std::getenv("HALOGEN_R10A") != nullptr; // [tmp] r10a
+            const uint32_t r10aPosStart = pos;
+            uint32_t r10aNHuge = 0u;
+
+            if (r10a) // [tmp] r10a: periodic summary of stale-field writes by format
+            {
+                static uint32_t r10aCmds = 0, r10aStaleAll = 0, r10aStaleGrid = 0, r10aCmdsVnLt4 = 0;
+                ++r10aCmds;
+                if (components < 4)
+                {
+                    ++r10aCmdsVnLt4;
+                    r10aStaleAll += static_cast<uint32_t>(4 - components) * writeVectorCount;
+                    for (uint32_t v = 0u; v < writeVectorCount; ++v)
+                    {
+                        uint32_t dv = ((uint32_t)imm & 0x3FFu)
+                                        + ((((uint32_t)imm & 0x8000u) != 0u) ? (vif1_regs.tops & 0x3FFu) : 0u) + v;
+                        if (dv < 0xBCu)
+                            r10aStaleGrid += static_cast<uint32_t>(4 - components);
+                    }
+                }
+                static uint32_t r10aStaleCmds = 0;
+                static const bool r10c = std::getenv("HALOGEN_R10C") != nullptr; // [tmp] r10a
+                if (components < 4 && r10c && r10aStaleCmds < 24u)
+                {
+                    const uint32_t base = ((uint32_t)imm & 0x3FFu)
+                        + ((((uint32_t)imm & 0x8000u) != 0u) ? (vif1_regs.tops & 0x3FFu) : 0u);
+                    if ((base & 0x3FFu) < 0xBCu)
+                    {
+                        ++r10aStaleCmds;
+                        std::cerr << "[tmp] r10a STALECMD f=" << v1f << " cmd=0x" << std::hex << cmd << std::dec
+                                  << " vn=" << (int)vn << " vl=" << (int)vl << " mask=" << (maskEnable ? 1 : 0)
+                                  << " num=" << (int)num << " imm=0x" << std::hex << imm << std::dec
+                                  << " tops=" << (vif1_regs.tops & 0x3FFu) << " destBase=0x" << std::hex
+                                  << (base & 0x3FFu) * 16u << std::dec << " staleFields="
+                                  << (4 - components) * writeVectorCount << '\n';
+                    }
+                }
+                if ((r10aCmds % 4096u) == 0u)
+                {
+                    std::cerr << std::dec << "[tmp] r10a SUM f=" << v1f << " cmds=" << r10aCmds << " vnLt4=" << r10aCmdsVnLt4
+                              << " staleFields=" << r10aStaleAll << " staleFieldsGrid=" << r10aStaleGrid << '\n';
+                }
+            }
+
+            if (r10a && std::getenv("HALOGEN_R10B") != nullptr) // [tmp] r10a: per-command histogram
+            {
+                std::cerr << "[tmp] r10a CMD cmd@" << r10aPosStart << " vn=" << (int)vn << " vl=" << (int)vl
+                          << " mask=" << (maskEnable ? 1 : 0) << " cl=" << cl << " wl=" << wl << " num=" << num
+                          << " imm=0x" << std::hex << imm << std::dec << " tops=" << (vif1_regs.tops & 0x3FFu)
+                          << " dbf=" << ((vif1_regs.stat >> 7) & 1u) << " mode=" << (vif1_regs.mode & 3u)
+                          << " bvec=" << bytesPerVector << " wr=" << writeVectorCount << '\n';
+            }
+
             uint32_t vuAddr = (uint32_t)imm & 0x3FFu;
             if ((imm & 0x8000u) != 0u)
                 vuAddr = (vuAddr + (vif1_regs.tops & 0x3FFu)) & 0x3FFu;
@@ -1125,6 +1202,8 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                     std::memcpy(lanes, m_vu1Data + destOff, sizeof(lanes));
                     uint32_t decompressed[4] = {lanes[0], lanes[1], lanes[2], lanes[3]};
                     bool decoded = false;
+                    const char *r10aPath = "data"; // [tmp] r10a: path taken by this vector's write
+
 
                     const uint8_t *srcVec = nullptr;
                     if (sourceAvailable && srcIndex < sourceVectorCount)
@@ -1152,6 +1231,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                     if (!decoded)
                     {
                         handledFormat = false;
+                        r10aPath = "nodata"; // [tmp] r10a: fill cycle, no source vector read
                     }
                     else if (vl == 0u)
                     {
@@ -1236,7 +1316,18 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                     if (!handledFormat && decoded && !maskEnable && (vif1_regs.mode == 0u || vif1_regs.mode == 3u))
                     {
                         uint32_t copyBytes = (bytesPerVector < 16u) ? bytesPerVector : 16u;
+                        r10aPath = "rawcopy"; // [tmp] r10a
                         std::memcpy(m_vu1Data + destOff, srcVec, copyBytes);
+                        if (r10a && ++r10aNHuge <= 6u) // [tmp] r10a: unknown-format raw copy
+                        {
+                            char rbuf[320];
+                            int ro = std::snprintf(rbuf, sizeof rbuf,
+                                "[tmp] r10a RAWCOPY cmd@%u f=%u wi=%u dest=0x%04x bytes=%u mode=%u mask=%u src=",
+                                r10aPosStart, v1f, writeIndex, destOff, copyBytes, vif1_regs.mode & 3u, maskEnable ? 1u : 0u);
+                            for (uint32_t b = 0u; b < copyBytes && b < 16u; ++b)
+                                ro += std::snprintf(rbuf + ro, sizeof rbuf - (size_t)ro, "%02x", srcVec[b]);
+                            std::cerr << rbuf << '\n';
+                        }
                         r3aWatch("unpraw", imm, g_vifLogFrame, destOff, *(const uint32_t *)srcVec); // [tmp] r3a
                         continue;
                     }
@@ -1276,10 +1367,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                         else if (maskSpec == 1u)
                         {
                             writeVal = vif1_regs.row[field];
+                            r10aPath = "row"; // [tmp] r10a
                         }
                         else if (maskSpec == 2u)
                         {
                             writeVal = vif1_regs.col[colIdx];
+                            r10aPath = "col"; // [tmp] r10a
                         }
                         else
                         {
@@ -1296,6 +1389,32 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
 
                     r3aWatch("unp", imm, g_vifLogFrame, destOff, lanes[0]); // [tmp] r3a (pc field = VIF imm)
                     std::memcpy(m_vu1Data + destOff, lanes, sizeof(lanes));
+                    if (r10a) // [tmp] r10a
+                    {
+                        for (uint32_t fld = 0u; fld < 4u; ++fld)
+                        {
+                            uint32_t wv = lanes[fld];
+                            if ((((wv >> 23) & 0xFFu) >= 0xB0u))
+                            {
+                                ++r10aNHuge;
+                                // [tmp] r10a item8: log HUGE only for grid writes (dest < 0xBC0),
+                                // globally capped - run_c1 flooded with 4.1M out-of-grid lines.
+                                static uint32_t r10aHugeGrid = 0u;
+                                if (destOff < 0xBC0u && r10aHugeGrid < 512u)
+                                {
+                                    ++r10aHugeGrid;
+                                    char hbuf[512];
+                                    int ho = std::snprintf(hbuf, sizeof hbuf,
+                                        "[tmp] r10a HUGE cmd@%u f=%u wi=%u dest=0x%04x fld=%u val=0x%08x path=%s",
+                                        r10aPosStart, v1f, writeIndex, destOff, fld, wv, r10aPath);
+                                    std::memcpy(hbuf + ho, " src=", 5);
+                                    for (uint32_t b = 0u; b < bytesPerVector && b < 16u; ++b)
+                                        ho += std::snprintf(hbuf + ho, sizeof hbuf - (size_t)ho, "%02x", srcVec ? srcVec[b] : 0xFFu);
+                                    std::cerr << hbuf << '\n';
+                                }
+                            }
+                        }
+                    }
                 }
             }
             pos += totalBytes;

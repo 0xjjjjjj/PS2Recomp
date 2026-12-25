@@ -107,6 +107,35 @@ namespace
         return enabled;
     }
 
+    // item 5a turbo (owner-approved 2026-12-24): deliver the VBlank chain from
+    // guest EE cycles alone - no wall-clock gate, no real-time re-anchor - so a
+    // headless run can outrun 60 Hz. HALOGEN_TURBO unset = old real-time-paced
+    // behaviour; =N chains the vblank period N times shorter in charged EE
+    // cycles, fast-forwarding the guest up to Nx. The event's hostDeadline is a
+    // deadlock guard only (now + 8 periods): if the guest freezes with its
+    // cycles behind, vblanks still trickle out instead of hanging threads that
+    // block on the vsync semaphore.
+    int turboVblankScale()
+    {
+        static const int scale = []()
+        {
+            const char *v = std::getenv("HALOGEN_TURBO");
+            if (v == nullptr)
+                return 1;
+            int n = 0;
+            for (const char *c = v; *c >= '0' && *c <= '9'; ++c)
+                n = n * 10 + (*c - '0');
+            return n < 1 ? 1 : n;
+        }();
+        return scale;
+    }
+
+    bool turboVblankEnabled()
+    {
+        static const char *raw = std::getenv("HALOGEN_TURBO");
+        return raw != nullptr;
+    }
+
     constexpr uint64_t microsecondsToEeCycles(uint64_t microseconds)
     {
         return (microseconds * EeScheduler::kEeClockHz + 999999ull) / 1000000ull;
@@ -123,6 +152,14 @@ namespace
 
     constexpr uint64_t kVBlankPeriodCycles = microsecondsToEeCycles(16667u);
     constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
+
+    // item 5a: the vblank chain period under turbo (charged cycles per event).
+    uint64_t vblankPeriodCycles()
+    {
+        const int scale = turboVblankScale();
+        return scale > 1 ? kVBlankPeriodCycles / static_cast<uint64_t>(scale)
+                         : kVBlankPeriodCycles;
+    }
     constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
 
     template <typename Map>
@@ -218,9 +255,11 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
     main.status = EeThreadStatus::Ready;
     m_threads.emplace(main.id, std::move(main));
     m_readyQueues[0].push_back(kMainThreadId);
-    scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
+    scheduleEvent(m_eeCycle + vblankPeriodCycles(), // item 5a: turbo-scaled
                   std::chrono::steady_clock::now() + kVBlankPeriod,
-                  EeEvent{EeEventType::VBlankStart, 0, 0});
+                  EeEvent{EeEventType::VBlankStart, 0, 0},
+                  turboVblankEnabled() ? std::chrono::steady_clock::now() + 8 * kVBlankPeriod
+                                       : std::chrono::steady_clock::time_point{});
     publishSnapshot();
 }
 
@@ -2083,30 +2122,52 @@ void EeScheduler::processDueDeadlines()
             std::unique_lock lock(m_eventMutex);
             const auto now = std::chrono::steady_clock::now();
             const bool hostPacedVblank = r3kVblankHostPaced();
+            const bool turboVblank = turboVblankEnabled(); // item 5a
+            bool anyDueExists = false;                    // item 5a
             for (const ScheduledEvent &item : m_deadlines)
             {
+                const bool vblankItem =
+                    item.event.type == EeEventType::VBlankStart ||
+                    item.event.type == EeEventType::VBlankEnd;
                 // [tmp] r3k: vblank events count as due at their host deadline
                 // regardless of the lagging virtual clock.
-                const bool itemDue = hostPacedVblank &&
-                                         (item.event.type == EeEventType::VBlankStart ||
-                                          item.event.type == EeEventType::VBlankEnd)
+                // item 5a: turbo vblanks are due on their guest cycle alone, or
+                // once their deadlock guard (8 periods out, own field) has
+                // passed - never early, never real-time paced. hostDeadline
+                // stays the sleep hint for waitForEvent and is not checked here.
+                const bool itemDue = hostPacedVblank && vblankItem
                                          ? true
-                                         : item.deadlineCycle <= m_eeCycle;
-                if (itemDue &&
-                    (pacingDeadline == std::chrono::steady_clock::time_point{} ||
-                     item.hostDeadline < pacingDeadline))
+                                         : turboVblank && vblankItem
+                                               ? (item.deadlineCycle <= m_eeCycle ||
+                                                  (item.hostFailsafe != std::chrono::steady_clock::time_point{} &&
+                                                   now > item.hostFailsafe))
+                                               : item.deadlineCycle <= m_eeCycle;
+                if (itemDue)
                 {
-                    pacingDeadline = item.hostDeadline;
+                    anyDueExists = true;
+                    // item 5a: a turbo vblank sets no host pacing deadline.
+                    if (turboVblank && vblankItem)
+                        continue;
+                    if (pacingDeadline == std::chrono::steady_clock::time_point{} ||
+                        item.hostDeadline < pacingDeadline)
+                    {
+                        pacingDeadline = item.hostDeadline;
+                    }
                 }
             }
 
             if (pacingDeadline == std::chrono::steady_clock::time_point{})
             {
-                updateNextDeadline();
-                return;
+                // item 5a: cycle/failsafe-due turbo vblanks are dispatchable
+                // even when no host pacing deadline is set.
+                if (!(turboVblank && anyDueExists))
+                {
+                    updateNextDeadline();
+                    return;
+                }
             }
 
-            if (now < pacingDeadline)
+            if (pacingDeadline != std::chrono::steady_clock::time_point{} && now < pacingDeadline)
             {
                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
                                      { return !m_events.empty() ||
@@ -2120,13 +2181,15 @@ void EeScheduler::processDueDeadlines()
 
             const auto pacedNow = std::chrono::steady_clock::now();
             auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(),
-                                              [this, pacedNow, hostPacedVblank](const ScheduledEvent &item)
-                                              { return (hostPacedVblank &&
-                                                            (item.event.type == EeEventType::VBlankStart ||
-                                                             item.event.type == EeEventType::VBlankEnd))
+                                              [this, pacedNow, hostPacedVblank, turboVblank](const ScheduledEvent &item)
+                                              { const bool vblankItem =
+                                                    item.event.type == EeEventType::VBlankStart ||
+                                                    item.event.type == EeEventType::VBlankEnd;
+                                                return (hostPacedVblank && vblankItem)
                                                            ? item.hostDeadline <= pacedNow
                                                            : item.deadlineCycle <= m_eeCycle &&
-                                                                 item.hostDeadline <= pacedNow; });
+                                                                 (turboVblank && vblankItem ||
+                                                                  item.hostDeadline <= pacedNow); });
             due.insert(due.end(),
                        std::make_move_iterator(m_deadlines.begin()),
                        std::make_move_iterator(firstFuture));
@@ -2164,13 +2227,34 @@ void EeScheduler::processDueDeadlines()
                 // backlog of past deadlines that fire back-to-back once the load drops, running
                 // the game faster than real time until the debt is repaid.
                 const auto now = std::chrono::steady_clock::now();
-                const auto hostBase = (now - scheduled.hostDeadline > kVBlankPeriod) ? now : scheduled.hostDeadline;
-                scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
-                              hostBase + kVBlankDuration,
-                              EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
-                scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
-                              hostBase + kVBlankPeriod,
-                              EeEvent{EeEventType::VBlankStart, 0, 0});
+                // item 5a: turbo chains on the (possibly scaled) guest cycle
+                // period; the host deadlines are only the deadlock guard.
+                if (turboVblankEnabled())
+                {
+                    const uint64_t turboPeriod = vblankPeriodCycles();
+                    // hostDeadline stays the blocked-thread sleep hint (one real
+                    // period out, as without turbo); the 8-period guard only
+                    // releases events when the guest's cycles have frozen.
+                    scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
+                                  now + kVBlankDuration,
+                                  EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u},
+                                  now + 8 * kVBlankPeriod);
+                    scheduleEvent(scheduled.deadlineCycle + turboPeriod,
+                                  now + kVBlankPeriod,
+                                  EeEvent{EeEventType::VBlankStart, 0, 0},
+                                  now + 8 * kVBlankPeriod);
+                }
+                else
+                {
+                    const auto hostBase =
+                        (now - scheduled.hostDeadline > kVBlankPeriod) ? now : scheduled.hostDeadline;
+                    scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
+                                  hostBase + kVBlankDuration,
+                                  EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
+                    scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
+                                  hostBase + kVBlankPeriod,
+                                  EeEvent{EeEventType::VBlankStart, 0, 0});
+                }
             }
             processEvent(scheduled.event);
         }
@@ -2455,11 +2539,13 @@ void EeScheduler::waitForEvent()
 
 void EeScheduler::scheduleEvent(uint64_t deadlineCycle,
                                 std::chrono::steady_clock::time_point hostDeadline,
-                                EeEvent event)
+                                EeEvent event,
+                                std::chrono::steady_clock::time_point hostFailsafe) // item 5a
 {
     {
         std::lock_guard lock(m_eventMutex);
-        m_deadlines.push_back(ScheduledEvent{deadlineCycle, hostDeadline, event, ++m_eventSequence});
+        m_deadlines.push_back(ScheduledEvent{deadlineCycle, hostDeadline, hostFailsafe, event,
+                                             ++m_eventSequence});
         updateNextDeadline();
     }
     m_eventCv.notify_one();
