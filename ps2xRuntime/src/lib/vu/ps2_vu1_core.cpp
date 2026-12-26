@@ -2143,7 +2143,9 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     const uint32_t dlPc = startPC & microAddressMask();
     g_halogenVu1Code = vuCode;
     static const char *const dlCheck = std::getenv("HALOGEN_NATIVE_VU_CHECK"); // file for mismatches
-    if (dlCheck && m_unit == Unit::VU1 && HalogenNativeVu1 && g_dl.isNative(dlPc))
+    static const uint32_t dlCheckSkip = std::getenv("HALOGEN_NATIVE_VU_CHECK_SKIP") ? // e.g. engine draw 0x3ff8
+        static_cast<uint32_t>(std::strtoul(std::getenv("HALOGEN_NATIVE_VU_CHECK_SKIP"), nullptr, 0)) : 0xFFFFFFFFu;
+    if (dlCheck && m_unit == Unit::VU1 && HalogenNativeVu1 && g_dl.isNative(dlPc) && dlPc != dlCheckSkip)
     { // check mode: run native on copies, then interpret as usual and compare everything
         static FILE *cf = std::fopen(dlCheck, "wb");
         static unsigned long long nk = 0, nbad = 0, nfall = 0;
