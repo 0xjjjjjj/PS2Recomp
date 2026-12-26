@@ -25,6 +25,7 @@ bool eeDeterministicMode()
     return enabled;
 }
 
+static uint64_t g_hostClockVblanks = 0; // EE-thread only
 // Context whose COP0 Count tracks m_eeCycle while it runs (host-clock mode only).
 static R5900Context *g_hostClockCountCtx = nullptr;
 
@@ -38,7 +39,13 @@ int eeHostClockMode()
             return 0;
         return v[0] == '2' ? 2 : 1;
     }();
-    return mode;
+    // HALOGEN_HOSTCLOCK_FROM=V: stay off until vblank V, so pad scripts timed with the mode off still apply.
+    static const uint64_t from = []() -> uint64_t
+    {
+        const char *v = std::getenv("HALOGEN_HOSTCLOCK_FROM");
+        return v != nullptr ? std::strtoull(v, nullptr, 10) : 0ull;
+    }();
+    return (from == 0u || g_hostClockVblanks >= from) ? mode : 0;
 }
 
 namespace
@@ -2442,6 +2449,7 @@ void EeScheduler::processEvent(const EeEvent &event)
             }
         }
         ++m_vsyncTick;
+        g_hostClockVblanks = m_vsyncTick;
         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
         if (g_eeVblankHostHook != nullptr)
             g_eeVblankHostHook(m_vsyncTick); // det mode: host captures/inputs at a guest-fixed point
