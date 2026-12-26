@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cfenv>
+#include <chrono>
 #include <atomic> // [tmp] r7a item 1a
 #include <iostream> // [tmp] r3a item 1
 #include <cmath>
@@ -154,9 +155,9 @@ namespace
 {
     struct TmpVuStat
     {
-        unsigned long long runs, resumes, cycles, pairs, budgetExits, eEnds;
+        unsigned long long runs, resumes, cycles, pairs, budgetExits, eEnds, hostNs;
     };
-    TmpVuStat g_tmpVuStat[2048];
+    TmpVuStat g_tmpVuStat[3 * 2048]; // unit 0 = VU0, 1 = VU1 interpreted, 2 = VU1 native
     const int g_tmpVuStatEvery = [] {
         const char *e = std::getenv("HALOGEN_VUSTAT");
         return e ? std::atoi(e) : 0;
@@ -166,9 +167,10 @@ namespace
 }
 uint32_t Rcc2TargetTotal(uint32_t i) __attribute__((weak)); // [tmp] vustat: engine frame count
 static void tmpVuStatRecord(uint32_t pc, bool resumed, unsigned long long cyc, unsigned long long pairs,
-                            bool budget, bool ended)
+                            bool budget, bool ended, int unit = 1, unsigned long long hostNs = 0)
 {
-    TmpVuStat &s = g_tmpVuStat[(pc >> 3) & 2047u];
+    TmpVuStat &s = g_tmpVuStat[unit * 2048 + ((pc >> 3) & 2047u)];
+    s.hostNs += hostNs;
     (resumed ? s.resumes : s.runs) += 1;
     s.cycles += cyc;
     s.pairs += pairs;
@@ -180,22 +182,30 @@ static void tmpVuStatRecord(uint32_t pc, bool resumed, unsigned long long cyc, u
     if (g_tmpVuStatNext != 0)
     {
         const uint32_t de = eng - g_tmpVuStatEngine0;
-        unsigned long long tc = 0, tp = 0;
-        for (const TmpVuStat &t : g_tmpVuStat)
+        unsigned long long tc = 0, tp = 0, ns[3] = {0, 0, 0};
+        for (uint32_t i = 0; i < 3u * 2048u; ++i)
         {
-            tc += t.cycles;
-            tp += t.pairs;
+            tc += g_tmpVuStat[i].cycles;
+            tp += g_tmpVuStat[i].pairs;
+            ns[i / 2048u] += g_tmpVuStat[i].hostNs;
         }
-        std::fprintf(stderr, "[tmp] vustat f=%d engineFrames=%u dEngine=%u cyc=%llu pairs=%llu cycPerEng=%llu\n",
-                     g_vifLogFrame, eng, de, tc, tp, de ? tc / de : 0ull);
-        for (uint32_t i = 0; i < 2048u; ++i)
+        static auto wall0 = std::chrono::steady_clock::now();
+        const auto wall1 = std::chrono::steady_clock::now();
+        const double wallNs = std::chrono::duration<double, std::nano>(wall1 - wall0).count();
+        wall0 = wall1;
+        std::fprintf(stderr, "[tmp] vustat f=%d engineFrames=%u dEngine=%u cyc=%llu pairs=%llu cycPerEng=%llu "
+                     "host%% vu0=%.1f vu1interp=%.1f vu1native=%.1f\n", g_vifLogFrame, eng, de, tc, tp,
+                     de ? tc / de : 0ull, 100.0 * ns[0] / wallNs, 100.0 * ns[1] / wallNs, 100.0 * ns[2] / wallNs);
+        static const char *const unitName[3] = {"vu0", "vu1", "vu1native"};
+        for (uint32_t i = 0; i < 3u * 2048u; ++i)
         {
             const TmpVuStat &t = g_tmpVuStat[i];
             if (t.runs + t.resumes == 0)
                 continue;
             std::fprintf(stderr,
-                         "[tmp] vustat  pc=0x%x runs=%llu resumes=%llu cyc=%llu pairs=%llu budget=%llu eEnd=%llu\n",
-                         i << 3, t.runs, t.resumes, t.cycles, t.pairs, t.budgetExits, t.eEnds);
+                         "[tmp] vustat  unit=%s pc=0x%x runs=%llu resumes=%llu cyc=%llu pairs=%llu budget=%llu eEnd=%llu "
+                         "hostUs=%llu\n", unitName[i / 2048u], (i % 2048u) << 3, t.runs, t.resumes, t.cycles, t.pairs,
+                         t.budgetExits, t.eEnds, t.hostNs / 1000ull);
         }
     }
     std::memset(g_tmpVuStat, 0, sizeof(g_tmpVuStat));
@@ -204,7 +214,8 @@ static void tmpVuStatRecord(uint32_t pc, bool resumed, unsigned long long cyc, u
 }
 // [tmp] HALOGEN_VU_NOFAST=1 turns off the three VU1 fast paths for in-game A/B timing
 static const bool g_tmpVuNoFast = std::getenv("HALOGEN_VU_NOFAST") != nullptr;
-static uint32_t g_tmpVuStatStartPc = 0; // [tmp] vustat: start PC of the last execute()
+static uint32_t g_tmpVuStatStartPcU[2] = {0, 0}; // [tmp] vustat: start PC of the last execute(), per unit
+#define g_tmpVuStatStartPc g_tmpVuStatStartPcU[m_unit == Unit::VU1 ? 1 : 0]
 static bool g_tmpVuStatResumed = false; // [tmp] vustat: current run() came from resume()
 
 float VU1Interpreter::normalizeOperand(float value) const
@@ -1168,7 +1179,7 @@ namespace
         uint32_t pcs[16]{};
         uint32_t npcs = 0, maxPer = 1500, counts[16]{};
         int fromFrame = 0;
-        bool active = false;
+        bool active = false, suppress = false;
         int slot = -1;
         uint32_t pc = 0, top = 0, itop = 0;
         VU1State pre{};
@@ -1225,6 +1236,8 @@ void VU1Interpreter::submitXgkickChunk(uint32_t sizeBytes)
         return;
     if (g_dl.active) // draw-list recorder: capture this program's PATH1 output
         g_dl.out.insert(g_dl.out.end(), m_xgkick.packet.data(), m_xgkick.packet.data() + sizeBytes);
+    if (g_dl.suppress) // check mode with native output: the native bytes are sent instead
+        return;
     if (m_activeMemory)
         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), sizeBytes);
     else if (m_activeGs)
@@ -2142,8 +2155,40 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
         g_dl.pre = m_state;
         g_dl.preData.assign(vuData, vuData + dataSize);
         g_dl.out.clear();
+        static const bool useNative = std::getenv("HALOGEN_NATIVE_VU_CHECK_USE") != nullptr; // [tmp]
+        g_dl.suppress = useNative && handled;
         run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
         g_dl.active = false;
+        g_dl.suppress = false;
+        if (useNative && handled)
+        { // keep the interpreter's internal state, replace everything compared with the native result
+            std::memcpy(vuData, nd.data(), dataSize);
+            std::memcpy(m_state.vf, ns.vf, sizeof(ns.vf));
+            std::memcpy(m_state.vi, ns.vi, sizeof(ns.vi));
+            std::memcpy(m_state.acc, ns.acc, sizeof(ns.acc));
+            m_state.q = ns.q; m_state.i = ns.i; m_state.mac = ns.mac; m_state.status = ns.status;
+            m_state.clip = ns.clip; m_state.pc = ns.pc;
+            size_t pos = 0;
+            while (pos + 16u <= ngif.size())
+            {
+                size_t end = pos;
+                while (end + 16u <= ngif.size())
+                {
+                    uint64_t tag;
+                    std::memcpy(&tag, ngif.data() + end, 8);
+                    const uint32_t nloop = tag & 0x7FFFu, flg = (tag >> 58) & 3u;
+                    uint32_t nreg = (tag >> 60) & 0xFu;
+                    if (nreg == 0u) nreg = 16u;
+                    const uint32_t q = flg == 0u ? nloop * nreg : flg == 1u ? (nloop * nreg + 1u) / 2u : nloop;
+                    end += 16u * (q + 1u);
+                    if ((tag >> 15) & 1u) break;
+                }
+                end = std::min(end, ngif.size());
+                if (memory)
+                    memory->submitGifPacket(GifPathId::Path1, ngif.data() + pos, static_cast<uint32_t>(end - pos));
+                pos = end;
+            }
+        }
         ++nk;
         const VU1State &is = m_state;
         const bool same = handled && ngif == g_dl.out && std::memcmp(nd.data(), vuData, dataSize) == 0 &&
@@ -2180,8 +2225,18 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     if (m_unit == Unit::VU1 && g_dl.nnative && HalogenNativeVu1 && g_dl.isNative(dlPc))
     { // native draw list in place of interpreting this program
         std::vector<uint8_t> gif;
+        const auto nt0 = std::chrono::steady_clock::now();
         if (HalogenNativeVu1(dlPc, m_state, vuData, dataSize, gif))
         {
+            static const long spinNs = std::getenv("HALOGEN_NATIVE_VU_SPIN") ? // [tmp] host-speed experiment
+                                           std::atol(std::getenv("HALOGEN_NATIVE_VU_SPIN")) : 0;
+            if (spinNs > 0)
+                while (std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - nt0)
+                           .count() < spinNs) {}
+            if (g_tmpVuStatEvery > 0)
+                tmpVuStatRecord(dlPc, false, 0, 0, false, true, 2,
+                                static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                    std::chrono::steady_clock::now() - nt0).count()));
             size_t pos = 0; // one submit per XGKICK, as the interpreter does: split at EOP tags
             while (pos + 16u <= gif.size())
             {
@@ -2266,6 +2321,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
     const uint64_t budgetEnd = m_cycle + maxCycles;
     const uint64_t tmpStatCycle0 = m_cycle; // [tmp] vustat
+    const auto tmpStatT0 = g_tmpVuStatEvery > 0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     unsigned long long tmpStatPairs = 0;
     bool programEnded = false;
     while (m_cycle < budgetEnd && !m_stopRequested)
@@ -2507,7 +2563,9 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     }
     if (g_tmpVuStatEvery > 0) // [tmp] vustat
         tmpVuStatRecord(g_tmpVuStatStartPc, g_tmpVuStatResumed, m_cycle - tmpStatCycle0, tmpStatPairs,
-                        !programEnded && m_cycle >= budgetEnd, programEnded);
+                        !programEnded && m_cycle >= budgetEnd, programEnded, m_unit == Unit::VU1 ? 1 : 0,
+                        static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - tmpStatT0).count()));
     if (programEnded)
     {
         flushPipelines();
