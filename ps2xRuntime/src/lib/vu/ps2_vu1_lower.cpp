@@ -113,6 +113,9 @@ void r3aWatch(const char *tag, uint32_t pc, uint64_t cyc, uint32_t addr, uint32_
 {
     // [tmp] r3z2: record last writer of each low block (every write path to
     // VU1 memory passes here: vuSQ/vuISW/vuSQI/vuSQD stores + unp/unpraw).
+    static const bool r3lwOn = std::getenv("HALOGEN_R3LW") != nullptr; // r3z2 dump costs a snprintf per store
+    if (!r3lwOn && g_tmpVuTraceOff)
+        return;
     if (addr < 0x2c0u)
     {
         R3LastWriter &e = g_r3lw[addr >> 4];
