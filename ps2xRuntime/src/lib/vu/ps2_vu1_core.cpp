@@ -2124,6 +2124,51 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     m_state.vf[0][2] = 0.0f;
     m_state.vf[0][3] = 1.0f;
     const uint32_t dlPc = startPC & microAddressMask();
+    static const char *const dlCheck = std::getenv("HALOGEN_NATIVE_VU_CHECK"); // file for mismatches
+    if (dlCheck && m_unit == Unit::VU1 && HalogenNativeVu1 && g_dl.isNative(dlPc))
+    { // check mode: run native on copies, then interpret as usual and compare everything
+        static FILE *cf = std::fopen(dlCheck, "wb");
+        static unsigned long long nk = 0, nbad = 0;
+        VU1State ns = m_state;
+        std::vector<uint8_t> nd(vuData, vuData + dataSize), ngif;
+        const bool handled = HalogenNativeVu1(dlPc, ns, nd.data(), dataSize, ngif);
+        g_dl.active = true;
+        g_dl.pc = dlPc; g_dl.top = top; g_dl.itop = itop;
+        g_dl.pre = m_state;
+        g_dl.preData.assign(vuData, vuData + dataSize);
+        g_dl.out.clear();
+        run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
+        g_dl.active = false;
+        ++nk;
+        const VU1State &is = m_state;
+        const bool same = handled && ngif == g_dl.out && std::memcmp(nd.data(), vuData, dataSize) == 0 &&
+                          std::memcmp(ns.vf[1], is.vf[1], 16 * 31) == 0 &&
+                          std::memcmp(&ns.vi[1], &is.vi[1], 4 * 15) == 0 &&
+                          std::memcmp(ns.acc, is.acc, 16) == 0 && std::memcmp(&ns.q, &is.q, 4) == 0 &&
+                          ns.mac == is.mac && ns.status == is.status && ns.clip == is.clip && ns.pc == is.pc;
+        if (!same)
+        {
+            ++nbad;
+            if (nbad <= 8)
+                std::fprintf(stderr, "[native-check] MISMATCH f=%d pc=0x%x handled=%d gif=%d mem=%d vf=%d vi=%d "
+                             "acc=%d q=%d mac=%x/%x st=%x/%x clip=%d pc=%x/%x\n", g_vifLogFrame, dlPc, handled,
+                             ngif == g_dl.out, std::memcmp(nd.data(), vuData, dataSize) == 0,
+                             std::memcmp(ns.vf[1], is.vf[1], 16 * 31) == 0,
+                             std::memcmp(&ns.vi[1], &is.vi[1], 4 * 15) == 0, std::memcmp(ns.acc, is.acc, 16) == 0,
+                             std::memcmp(&ns.q, &is.q, 4) == 0, ns.mac, is.mac, ns.status, is.status,
+                             ns.clip == is.clip, ns.pc, is.pc);
+            if (cf && nbad <= 200)
+            {
+                FILE *keep = g_dl.f;
+                g_dl.f = cf;
+                dlWrite(m_state, vuData, dataSize, 0);
+                g_dl.f = keep;
+            }
+        }
+        if ((nk & 0x3FFFFu) == 0u)
+            std::fprintf(stderr, "[native-check] f=%d kicks=%llu mismatches=%llu\n", g_vifLogFrame, nk, nbad);
+        return;
+    }
     if (m_unit == Unit::VU1 && g_dl.nnative && HalogenNativeVu1 && g_dl.isNative(dlPc))
     { // native draw list in place of interpreting this program
         std::vector<uint8_t> gif;
