@@ -1165,20 +1165,20 @@ namespace
     struct DlRec
     {
         FILE *f = nullptr;
-        uint32_t pcs[8]{};
-        uint32_t npcs = 0, maxPer = 1500, counts[8]{};
+        uint32_t pcs[16]{};
+        uint32_t npcs = 0, maxPer = 1500, counts[16]{};
         int fromFrame = 0;
         bool active = false;
         int slot = -1;
         uint32_t pc = 0, top = 0, itop = 0;
         VU1State pre{};
         std::vector<uint8_t> preData, out;
-        uint32_t nativePcs[8]{};
+        uint32_t nativePcs[16]{};
         uint32_t nnative = 0;
         DlRec()
         {
             auto parse = [](const char *e, uint32_t *dst, uint32_t &n) {
-                while (e && *e && n < 8)
+                while (e && *e && n < 16)
                 {
                     char *end = nullptr;
                     dst[n++] = static_cast<uint32_t>(std::strtoul(e, &end, 0));
