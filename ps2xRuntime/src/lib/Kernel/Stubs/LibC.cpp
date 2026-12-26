@@ -1020,9 +1020,17 @@ namespace ps2_stubs
 
     void pow(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        float base = ctx->f[12];
-        float exp = ctx->f[14];
-        ctx->f[0] = ::powf(base, exp);
+        // EE double is soft-float: pow(double, double) takes $a0/$a1 and returns in $v0.
+        const uint64_t baseBits = static_cast<uint64_t>(_mm_cvtsi128_si64(ctx->r[4]));
+        const uint64_t expBits = static_cast<uint64_t>(_mm_cvtsi128_si64(ctx->r[5]));
+        double base;
+        double exp;
+        std::memcpy(&base, &baseBits, sizeof(base));
+        std::memcpy(&exp, &expBits, sizeof(exp));
+        const double result = std::pow(base, exp);
+        uint64_t resultBits;
+        std::memcpy(&resultBits, &result, sizeof(resultBits));
+        SET_GPR_U64(ctx, 2, resultBits);
     }
 
     void exp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
