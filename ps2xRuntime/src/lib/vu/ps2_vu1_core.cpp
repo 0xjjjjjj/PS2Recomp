@@ -1192,6 +1192,8 @@ namespace
                 if (const char *fr = std::getenv("HALOGEN_DL_FROM")) fromFrame = std::atoi(fr);
             }
             parse(std::getenv("HALOGEN_NATIVE_VU"), nativePcs, nnative);
+            const char *ed = std::getenv("HALOGEN_ENGINE_DRAW"); // halogen's native mesh program (MSCAL 0x7ff)
+            if (ed && std::strcmp(ed, "replace") == 0 && nnative < 8) nativePcs[nnative++] = 0x3FF8u;
         }
         bool isNative(uint32_t p) const
         {
