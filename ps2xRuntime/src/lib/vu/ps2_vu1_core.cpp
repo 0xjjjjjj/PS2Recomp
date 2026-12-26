@@ -2129,10 +2129,29 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
         std::vector<uint8_t> gif;
         if (HalogenNativeVu1(dlPc, m_state, vuData, dataSize, gif))
         {
-            if (!gif.empty() && memory)
-                memory->submitGifPacket(GifPathId::Path1, gif.data(), static_cast<uint32_t>(gif.size()));
-            else if (!gif.empty())
-                gs.processGIFPacket(gif.data(), static_cast<uint32_t>(gif.size()));
+            size_t pos = 0; // one submit per XGKICK, as the interpreter does: split at EOP tags
+            while (pos + 16u <= gif.size())
+            {
+                size_t end = pos;
+                while (end + 16u <= gif.size())
+                {
+                    uint64_t tag;
+                    std::memcpy(&tag, gif.data() + end, 8);
+                    const uint32_t nloop = tag & 0x7FFFu, flg = (tag >> 58) & 3u;
+                    uint32_t nreg = (tag >> 60) & 0xFu;
+                    if (nreg == 0u) nreg = 16u;
+                    const uint32_t q = flg == 0u ? nloop * nreg : flg == 1u ? (nloop * nreg + 1u) / 2u : nloop;
+                    end += 16u * (q + 1u);
+                    if ((tag >> 15) & 1u) break;
+                }
+                end = std::min(end, gif.size());
+                const uint32_t n = static_cast<uint32_t>(end - pos);
+                if (memory)
+                    memory->submitGifPacket(GifPathId::Path1, gif.data() + pos, n);
+                else
+                    gs.processGIFPacket(gif.data() + pos, n);
+                pos = end;
+            }
             return;
         }
     }
