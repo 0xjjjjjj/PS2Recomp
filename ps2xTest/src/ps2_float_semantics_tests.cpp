@@ -250,5 +250,26 @@ void register_ps2_float_semantics_tests()
                 t.Equals(bitsOf(FPU_CVT_S_W(static_cast<int32_t>(c.input))), c.result, message);
             }
         });
+
+        tc.Run("FPU CVT.W.S truncates toward zero and saturates like the hardware", [](TestCase &t)
+        {
+            // Truncation and the 2^31 saturation rule as in PCSX2's FPU CVT_W.
+            const struct
+            {
+                uint32_t input;
+                uint32_t result;
+            } cases[] = {
+                {0x3FC00000u, 0x00000001u}, {0xBFC00000u, 0xFFFFFFFFu}, {0x40200000u, 0x00000002u},
+                {0x3F7FFFFFu, 0x00000000u}, {0x4EFFFFFFu, 0x7FFFFF80u}, {0x4F000000u, 0x7FFFFFFFu},
+                {0xCF000000u, 0x80000000u}, {0x7F800000u, 0x7FFFFFFFu}, {0xFF800000u, 0x80000000u},
+                {0x00000001u, 0x00000000u}, {0x40E00000u, 0x00000007u},
+            };
+            for (const auto &c : cases)
+            {
+                char message[96];
+                std::snprintf(message, sizeof(message), "cvt.w.s %08x", c.input);
+                t.Equals(static_cast<uint32_t>(FPU_CVT_W_S(floatOf(c.input))), c.result, message);
+            }
+        });
     });
 }
