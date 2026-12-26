@@ -1156,6 +1156,7 @@ void VU1Interpreter::finishXgkick()
 }
 
 
+const uint8_t *g_halogenVu1Code = nullptr; // micro memory the native hook fingerprints
 // Draw-list recorder (HALOGEN_DL_REC=file, HALOGEN_DL_PCS=0x230,0x220) and native program hook.
 bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize,
                       std::vector<uint8_t> &gif) __attribute__((weak));
@@ -1202,7 +1203,7 @@ namespace
     DlRec g_dl;
     void dlWrite(const VU1State &post, const uint8_t *data, uint32_t size, uint64_t cyc)
     {
-        const uint32_t hdr[8] = {0x31524c44u, g_dl.pc, g_dl.top, g_dl.itop, static_cast<uint32_t>(g_vifLogFrame),
+        const uint32_t hdr[8] = {g_halogenVu1Code ? 0x32524c44u : 0x31524c44u, g_dl.pc, g_dl.top, g_dl.itop, static_cast<uint32_t>(g_vifLogFrame),
                                  static_cast<uint32_t>(g_dl.out.size()), static_cast<uint32_t>(sizeof(VU1State)),
                                  static_cast<uint32_t>(cyc)};
         std::fwrite(hdr, 1, sizeof hdr, g_dl.f);
@@ -1211,6 +1212,7 @@ namespace
         std::fwrite(&post, 1, sizeof(VU1State), g_dl.f);
         std::fwrite(data, 1, size, g_dl.f);
         std::fwrite(g_dl.out.data(), 1, g_dl.out.size(), g_dl.f);
+        if (g_halogenVu1Code) std::fwrite(g_halogenVu1Code, 1, 16384, g_dl.f); // DLR2: live code per record
         std::fflush(g_dl.f);
     }
 }
@@ -2124,6 +2126,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     m_state.vf[0][2] = 0.0f;
     m_state.vf[0][3] = 1.0f;
     const uint32_t dlPc = startPC & microAddressMask();
+    g_halogenVu1Code = vuCode;
     static const char *const dlCheck = std::getenv("HALOGEN_NATIVE_VU_CHECK"); // file for mismatches
     if (dlCheck && m_unit == Unit::VU1 && HalogenNativeVu1 && g_dl.isNative(dlPc))
     { // check mode: run native on copies, then interpret as usual and compare everything
