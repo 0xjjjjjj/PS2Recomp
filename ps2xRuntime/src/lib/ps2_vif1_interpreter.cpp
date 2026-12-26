@@ -363,6 +363,11 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
 {
     if (sizeBytes == 0u)
         return;
+    struct GsoVuFlushAtExit // [tmp] gso: a deferred MSCAL never outlives its DMA chunk
+    {
+        PS2Memory *m;
+        ~GsoVuFlushAtExit() { m->gsoFlushPendingVu(); }
+    } gsoVuFlushAtExit{this};
 
     uint32_t pos = 0;
 
@@ -415,6 +420,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
         uint8_t num = (cmd >> 16) & 0xFF;
         const bool irq = (cmd & 0x80000000u) != 0u;
 
+        if (opcode == VIF_FLUSHE || opcode == VIF_FLUSH || opcode == VIF_FLUSHA || opcode == VIF_MSCAL ||
+            opcode == VIF_MSCALF || opcode == VIF_MSCNT || opcode == VIF_DIRECT || opcode == VIF_DIRECTHL ||
+            opcode == VIF_MSKPATH3 || opcode == 0x4A /* MPG */)
+            gsoFlushPendingVu(); // [tmp] gso: sync points run a deferred MSCAL first
+        { // [tmp] gso: VIF1 command order for HALOGEN_GSO_F (interleaves with the GSO packet log)
+            extern int gsoFrame();
+            if (gsoFrame() >= 0 && g_vifLogFrame == gsoFrame() && opcode != VIF_NOP)
+                std::fprintf(stderr, "[tmp] GSOV op=%02x imm=%04x num=%u tops=%03x top=%03x dbf=%u base=%03x ofst=%03x mode=%u cyc=%04x\n",
+                             opcode, imm, num, vif1_regs.tops & 0x3ffu, vif1_regs.top & 0x3ffu, (vif1_regs.stat >> 7) & 1u,
+                             vif1_regs.base & 0x3ffu, vif1_regs.ofst & 0x3ffu, vif1_regs.mode & 3u, vif1_regs.cycle & 0xffffu);
+        }
         // Track most-recent command for VIFn_CODE emulation.
         vif1_regs.code = cmd;
         vif1_regs.num = num;
@@ -845,7 +861,16 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                   }
               }
             }
-            if (m_vu1MscalCallback)
+            static const bool gsoDefer = std::getenv("HALOGEN_VU1_DEFER") != nullptr; // [tmp] gso
+            if (gsoDefer)
+            {
+                gsoFlushPendingVu();
+                m_gsoVuPending = true;
+                m_gsoVuPc = startPC;
+                m_gsoVuTop = runTop;
+                m_gsoVuItop = runItop;
+            }
+            else if (m_vu1MscalCallback)
                 m_vu1MscalCallback(startPC, runTop, runItop);
             // [tmp] item 4 (2026-12-18): post-run VF/VI dump for the i4dw kick.
             // The 0x230 program's LQPCs load the 16 constant vectors into
@@ -1372,7 +1397,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                                 if (canAdd && (mode == 1u || mode == 2u))
                                 {
                                     writeVal = writeVal + vif1_regs.row[field];
-                                    if (mode == 2u)
+                                    static const bool m1wb = std::getenv("HALOGEN_VIF_M1WB") != nullptr; // [tmp] gso lead 10
+                                    if (mode == 2u || (m1wb && mode == 1u))
+                                        vif1_regs.row[field] = writeVal;
+                                }
+                                else if (canAdd && mode == 3u)
+                                { // [tmp] gso: PCSX2 Vif_Unpack mode 3 stores the unpacked value into ROW
+                                    static const bool m3row = std::getenv("HALOGEN_VIF_M3ROW") != nullptr;
+                                    static int m3n = 0;
+                                    if (++m3n <= 3)
+                                        std::fprintf(stderr, "[tmp] GSO VIF mode3 unpack seen f=%d\n", g_vifLogFrame);
+                                    if (m3row)
                                         vif1_regs.row[field] = writeVal;
                                 }
                             }

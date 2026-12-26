@@ -412,6 +412,16 @@ public:
     GifPacketCallback m_gifPacketCallback;
     GifArbiter *m_gifArbiter = nullptr;
     Vu1MscalCallback m_vu1MscalCallback;
+    bool m_gsoVuPending = false; // [tmp] gso: HALOGEN_VU1_DEFER runs an MSCAL at the next sync point
+    uint32_t m_gsoVuPc = 0, m_gsoVuTop = 0, m_gsoVuItop = 0;
+    void gsoFlushPendingVu()
+    {
+        if (!m_gsoVuPending)
+            return;
+        m_gsoVuPending = false;
+        if (m_vu1MscalCallback)
+            m_vu1MscalCallback(m_gsoVuPc, m_gsoVuTop, m_gsoVuItop);
+    }
     Vu1MscntCallback m_vu1MscntCallback;
 
     uint8_t *m_vu0Code = nullptr;
