@@ -30,6 +30,7 @@ add_library(ps2_iop STATIC
     src/emulator/imports/iop_timrman.cpp
     src/emulator/imports/iop_vblank.cpp
     src/modules/dbcman.cpp
+    src/modules/hello.cpp
     src/modules/libsd.cpp
     src/modules/mcserv.cpp
 )

@@ -6,13 +6,43 @@
 #include "module_factories.h"
 #include "ps2x/iop/ps2_path.h"
 
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace ps2x::iop
 {
+    namespace
+    {
+        // HALOGEN_IOPSTAT=1: log module loads and count RPC calls per (sid, function, route).
+        struct IopStat
+        {
+            bool on = std::getenv("HALOGEN_IOPSTAT") != nullptr;
+            std::map<std::tuple<uint32_t, uint32_t, char>, uint64_t> calls;
+            uint64_t total = 0;
+            void dump(uint64_t instr)
+            {
+                std::fprintf(stderr, "[IOPSTAT] total=%llu iop_instr=%llu\n",
+                             static_cast<unsigned long long>(total), static_cast<unsigned long long>(instr));
+                for (const auto &[k, n] : calls)
+                    std::fprintf(stderr, "[IOPSTAT]  sid=0x%08x fn=0x%x route=%c n=%llu\n", std::get<0>(k),
+                                 std::get<1>(k), std::get<2>(k), static_cast<unsigned long long>(n));
+            }
+        };
+        IopStat &iopStat()
+        {
+            static IopStat s;
+            return s;
+        }
+    }
+
     class IopSubsystem::Impl
     {
     public:
@@ -23,6 +53,8 @@ namespace ps2x::iop
             coreServices.emplace_back(detail::createMcservService(host));
             coreServices.emplace_back(detail::createDbcmanService(host));
             coreServices.emplace_back(detail::createLibSdService(host));
+            if (nativeIop)
+                coreServices.emplace_back(detail::createHelloService(host));
             refreshServiceModuleKeys();
             rebuildRoutes();
         }
@@ -40,6 +72,8 @@ namespace ps2x::iop
                 for (std::string_view alias : service->moduleAliases())
                     keys.emplace_back(alias);
             }
+            if (nativeIop)
+                keys.insert(keys.end(), kNativeModules.begin(), kNativeModules.end());
             moduleManager.setServiceModuleKeys(std::move(keys));
         }
 
@@ -76,6 +110,22 @@ namespace ps2x::iop
                            : "' no HLE provider accepted the module; physical IRX was not loaded";
             loadOutcomes.push_back(message);
             host.log(hle ? LogLevel::Info : LogLevel::Warning, message);
+        }
+
+        // HALOGEN_NATIVE_IOP=1: these disc modules are answered natively and never interpreted.
+        inline static constexpr std::array<std::string_view, 6> kNativeModules{
+            "usbd", "lgkbm", "lgaud", "libsd", "sdrdrv", "hello"};
+        const bool nativeIop = [] {
+            const char *v = std::getenv("HALOGEN_NATIVE_IOP");
+            return v != nullptr && std::atoi(v) > 0;
+        }();
+
+        bool nativeModule(std::string_view path) const
+        {
+            if (!nativeIop)
+                return false;
+            const std::string key = ps2PathLeafKey(path);
+            return std::find(kNativeModules.begin(), kNativeModules.end(), key) != kNativeModules.end();
         }
 
         IopHost &host;
@@ -119,8 +169,10 @@ namespace ps2x::iop
         const ParsedPs2Path parsed = parsePs2Path(path);
         if (!parsed)
             return {true, -1, -1};
+        if (iopStat().on)
+            std::fprintf(stderr, "[IOPSTAT] load '%.*s'\n", static_cast<int>(path.size()), path.data());
 
-        if (parsed.device != Ps2PathDevice::Rom0)
+        if (parsed.device != Ps2PathDevice::Rom0 && !m_impl->nativeModule(path))
         {
             ModuleLoadResult physical = m_impl->emulator.loadModule(path, arguments, argumentSize);
             if (physical.moduleId > 0)
@@ -135,8 +187,10 @@ namespace ps2x::iop
         if (hle.moduleId > 0)
         {
             m_impl->rebuildRoutes();
-            if (parsed.device != Ps2PathDevice::Rom0)
+            if (parsed.device != Ps2PathDevice::Rom0 && !m_impl->nativeModule(path))
                 m_impl->recordLoadOutcome(path, true);
+            else if (m_impl->nativeModule(path) && iopStat().on)
+                std::fprintf(stderr, "[IOPSTAT] native '%.*s'\n", static_cast<int>(path.size()), path.data());
         }
         else
         {
@@ -172,6 +226,16 @@ namespace ps2x::iop
     void IopSubsystem::runEeCycles(uint64_t eeCycles) noexcept
     {
         m_impl->emulator.runEeCycles(eeCycles);
+        if (IopStat &st = iopStat(); st.on)
+        {
+            static uint64_t acc = 0;
+            acc += eeCycles;
+            if (acc >= 20ull * 294912000ull)
+            {
+                acc = 0;
+                st.dump(m_impl->emulator.instructions());
+            }
+        }
     }
 
     RpcAbi IopSubsystem::selectRpcAbi(const RpcAbiRequest &request) const
@@ -205,11 +269,15 @@ namespace ps2x::iop
         detail::IopService *hle = route != m_impl->routes.end() ? route->second : nullptr;
 
         RpcResult emulated = m_impl->emulator.handleRpc(request);
-        if (emulated.handled || !hle)
+        RpcResult out = (emulated.handled || !hle) ? emulated : hle->handleRpc(request);
+        if (IopStat &st = iopStat(); st.on)
         {
-            return emulated;
+            const char route = emulated.handled ? 'E' : (hle && out.handled ? 'H' : 'U');
+            ++st.calls[{request.sid, request.function, route}];
+            if ((++st.total & 4095u) == 0u)
+                st.dump(m_impl->emulator.instructions());
         }
-        return hle->handleRpc(request);
+        return out;
     }
 
     void IopSubsystem::onSifTransfer(const SifTransfer &transfer)

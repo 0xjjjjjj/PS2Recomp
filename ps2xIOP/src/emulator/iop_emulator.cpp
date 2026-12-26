@@ -1,3 +1,6 @@
+#include <cstdio>
+#include <cstdlib>
+#include <map>
 #include "iop_emulator.h"
 #include "imports/iop_cdvd.h"
 #include "imports/iop_dmacman.h"
@@ -634,8 +637,11 @@ namespace ps2x::iop::detail
                         continue;
                     }
                     const uint64_t before = totalCycles;
+                    const uint32_t slicePc = next->cpu.pc;
                     runCpu(next->cpu, static_cast<uint32_t>(std::min<uint64_t>(kDefaultSlice, target - totalCycles)));
                     kernel.endTimeslice(*next, kThreadReturnSentinel);
+                    if (statOn)
+                        accountModuleCycles(slicePc, totalCycles - before);
                     if (totalCycles == before)
                         ++totalCycles;
                 }
@@ -644,6 +650,25 @@ namespace ps2x::iop::detail
             {
                 // Runtime scheduling must never throw through EeScheduler::accountCycles().
             }
+        }
+
+        // HALOGEN_IOPSTAT=1: IOP cycles per module, keyed by the PC a thread's timeslice starts at.
+        const bool statOn = std::getenv("HALOGEN_IOPSTAT") != nullptr;
+        std::map<std::string, uint64_t> statCycles;
+        uint64_t statNextDump = 0;
+        void accountModuleCycles(uint32_t pc, uint64_t cycles)
+        {
+            const uint32_t phys = pc & 0x1FFFFFu;
+            std::string key = "kernel/other";
+            for (const auto &[id, m] : modules)
+                if (phys >= (m.base & 0x1FFFFFu) && phys < (m.base & 0x1FFFFFu) + m.size)
+                    key = m.path;
+            statCycles[key] += cycles;
+            if (totalCycles < statNextDump)
+                return;
+            statNextDump = totalCycles + 20ull * kIopClockHz;
+            for (const auto &[k, c] : statCycles)
+                std::fprintf(stderr, "[IOPSTAT-MOD] %s cycles=%llu\n", k.c_str(), static_cast<unsigned long long>(c));
         }
 
         // RPC handlers run synchronously, outside any IOP thread, so a blocking wait cannot park them. The
