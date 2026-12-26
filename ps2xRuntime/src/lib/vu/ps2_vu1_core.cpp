@@ -2131,7 +2131,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     if (dlCheck && m_unit == Unit::VU1 && HalogenNativeVu1 && g_dl.isNative(dlPc))
     { // check mode: run native on copies, then interpret as usual and compare everything
         static FILE *cf = std::fopen(dlCheck, "wb");
-        static unsigned long long nk = 0, nbad = 0;
+        static unsigned long long nk = 0, nbad = 0, nfall = 0;
         VU1State ns = m_state;
         std::vector<uint8_t> nd(vuData, vuData + dataSize), ngif;
         const bool handled = HalogenNativeVu1(dlPc, ns, nd.data(), dataSize, ngif);
@@ -2149,7 +2149,9 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                           std::memcmp(&ns.vi[1], &is.vi[1], 4 * 15) == 0 &&
                           std::memcmp(ns.acc, is.acc, 16) == 0 && std::memcmp(&ns.q, &is.q, 4) == 0 &&
                           ns.mac == is.mac && ns.status == is.status && ns.clip == is.clip && ns.pc == is.pc;
-        if (!same)
+        if (!handled)
+            ++nfall; // fell back to the interpreter: nothing to compare
+        else if (!same)
         {
             ++nbad;
             if (nbad <= 8)
@@ -2169,7 +2171,8 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
             }
         }
         if ((nk & 0x3FFFFu) == 0u)
-            std::fprintf(stderr, "[native-check] f=%d kicks=%llu mismatches=%llu\n", g_vifLogFrame, nk, nbad);
+            std::fprintf(stderr, "[native-check] f=%d kicks=%llu fallbacks=%llu mismatches=%llu\n", g_vifLogFrame,
+                         nk, nfall, nbad);
         return;
     }
     if (m_unit == Unit::VU1 && g_dl.nnative && HalogenNativeVu1 && g_dl.isNative(dlPc))
