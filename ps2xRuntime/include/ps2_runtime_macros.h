@@ -326,6 +326,16 @@ inline float ps2_cvt_s_w(int32_t value)
     return value < 0 ? -truncated : truncated;
 }
 
+// EE CVT.W.S truncates toward zero and saturates when |a| >= 2^31 (PCSX2 FPU CVT_W).
+inline int32_t ps2_cvt_w_s(float value)
+{
+    uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    if ((bits & 0x7F800000u) <= 0x4E800000u)
+        return static_cast<int32_t>(value);
+    return (bits & 0x80000000u) ? INT32_MIN : INT32_MAX;
+}
+
 enum class Ps2VecOp
 {
     Add,
@@ -940,7 +950,7 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
 #define FPU_FLOOR_W_S(a) ((int32_t)floorf((float)(a)))
 #define FPU_CVT_S_W(a) ps2_cvt_s_w((int32_t)(a))
 #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
-#define FPU_CVT_W_S(a) ((int32_t)nearbyintf((float)(a)))
+#define FPU_CVT_W_S(a) ps2_cvt_w_s((float)(a))
 #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
 #define FPU_C_F_S(a, b) (0)
 #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
