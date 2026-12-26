@@ -2198,6 +2198,28 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                           std::memcmp(&ns.vi[1], &is.vi[1], 4 * 15) == 0 &&
                           std::memcmp(ns.acc, is.acc, 16) == 0 && std::memcmp(&ns.q, &is.q, 4) == 0 &&
                           ns.mac == is.mac && ns.status == is.status && ns.clip == is.clip && ns.pc == is.pc;
+        { // [tmp] fields check mode did not compare before: report the first few that differ
+            static int extra = 0;
+            if (handled && extra < 12)
+            {
+                const bool di = std::memcmp(&ns.i, &is.i, 4) != 0, dp = std::memcmp(&ns.p, &is.p, 4) != 0;
+                const bool dr = ns.r != is.r, de = ns.ebit != is.ebit || ns.haltAfterDelaySlot != is.haltAfterDelaySlot;
+                const bool ds = ns.stoppedByD != is.stoppedByD || ns.stoppedByT != is.stoppedByT;
+                const bool db = ns.branchPending != is.branchPending || ns.branchTarget != is.branchTarget ||
+                                ns.branchDelay != is.branchDelay;
+                const bool dt = ns.top != is.top || ns.itop != is.itop;
+                if (di || dp || dr || de || ds || db || dt)
+                {
+                    ++extra;
+                    uint32_t a1, b1;
+                    std::memcpy(&a1, &ns.i, 4); std::memcpy(&b1, &is.i, 4);
+                    std::fprintf(stderr, "[native-check] EXTRA f=%d pc=0x%x i=%08x/%08x p=%d r=%d ebit=%d stop=%d "
+                                 "branch=%d topitop=%d native pend=%d tgt=%x dly=%u interp pend=%d tgt=%x dly=%u\n",
+                                 g_vifLogFrame, dlPc, a1, b1, dp, dr, de, ds, db, dt, ns.branchPending,
+                                 ns.branchTarget, ns.branchDelay, is.branchPending, is.branchTarget, is.branchDelay);
+                }
+            }
+        }
         if (!handled)
             ++nfall; // fell back to the interpreter: nothing to compare
         else if (!same)
