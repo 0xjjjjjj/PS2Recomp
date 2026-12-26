@@ -777,10 +777,6 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     if (!data || sizeBytes < 16 || !m_backend)
         return;
     gsGifTransferObserve(data, sizeBytes, g_vifLogFrame);
-    { // [tmp] gso: log at the single GS entry (path unknown here)
-        extern void gsoLogPacket(int, const uint8_t *, uint32_t);
-        gsoLogPacket(0, data, sizeBytes);
-    }
     // [tmp] round-2 item 4: the whole-transfer observe call moved into the
     // packed-GIF loop below so each geometry tag arrives with the LIVE context
     // offset its PRIM selected (per-packet ctx), not m_ctx[0] at visit time.

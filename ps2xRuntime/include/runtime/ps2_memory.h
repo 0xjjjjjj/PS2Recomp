@@ -412,15 +412,16 @@ public:
     GifPacketCallback m_gifPacketCallback;
     GifArbiter *m_gifArbiter = nullptr;
     Vu1MscalCallback m_vu1MscalCallback;
-    bool m_gsoVuPending = false; // [tmp] gso: HALOGEN_VU1_DEFER runs an MSCAL at the next sync point
-    uint32_t m_gsoVuPc = 0, m_gsoVuTop = 0, m_gsoVuItop = 0;
-    void gsoFlushPendingVu()
+    // MSCAL runs at the next VIF sync point, so unpacks after it land first (VU runs alongside VIF).
+    bool m_vu1MscalPending = false;
+    uint32_t m_vu1PendingPc = 0, m_vu1PendingTop = 0, m_vu1PendingItop = 0;
+    void runPendingVu1Mscal()
     {
-        if (!m_gsoVuPending)
+        if (!m_vu1MscalPending)
             return;
-        m_gsoVuPending = false;
+        m_vu1MscalPending = false;
         if (m_vu1MscalCallback)
-            m_vu1MscalCallback(m_gsoVuPc, m_gsoVuTop, m_gsoVuItop);
+            m_vu1MscalCallback(m_vu1PendingPc, m_vu1PendingTop, m_vu1PendingItop);
     }
     Vu1MscntCallback m_vu1MscntCallback;
 
@@ -433,8 +434,6 @@ public:
     uint32_t m_vif1PendingPath2ImageQwc = 0u;
     bool m_vif1PendingPath2DirectHl = false;
     std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
-    bool m_gifParkedCompletion = false; // GIF DMA parked behind MSKPATH3: completes when the FIFO drains
-    void completeParkedGifDma();
 
     struct PendingTransfer
     {
