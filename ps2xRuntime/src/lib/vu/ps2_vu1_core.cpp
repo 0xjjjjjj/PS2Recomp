@@ -17,6 +17,7 @@
 #include <limits>
 #include <ps2_log.h>
 #include <string>
+#include <vector>
 
 // [tmp] Task 1 (3D pipeline): current halogen display frame; defined in
 // halogen's src/main_headless_render.cpp, weak so other binaries still link.
@@ -1154,10 +1155,72 @@ void VU1Interpreter::finishXgkick()
     m_xgkick.active = false;
 }
 
+
+// Draw-list recorder (HALOGEN_DL_REC=file, HALOGEN_DL_PCS=0x230,0x220) and native program hook.
+bool HalogenNativeVu1(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize,
+                      std::vector<uint8_t> &gif) __attribute__((weak));
+namespace
+{
+    struct DlRec
+    {
+        FILE *f = nullptr;
+        uint32_t pcs[8]{};
+        uint32_t npcs = 0, maxPer = 1500, counts[8]{};
+        int fromFrame = 0;
+        bool active = false;
+        int slot = -1;
+        uint32_t pc = 0, top = 0, itop = 0;
+        VU1State pre{};
+        std::vector<uint8_t> preData, out;
+        uint32_t nativePcs[8]{};
+        uint32_t nnative = 0;
+        DlRec()
+        {
+            auto parse = [](const char *e, uint32_t *dst, uint32_t &n) {
+                while (e && *e && n < 8)
+                {
+                    char *end = nullptr;
+                    dst[n++] = static_cast<uint32_t>(std::strtoul(e, &end, 0));
+                    e = (end && *end == ',') ? end + 1 : nullptr;
+                }
+            };
+            if (const char *path = std::getenv("HALOGEN_DL_REC"))
+            {
+                f = std::fopen(path, "wb");
+                parse(std::getenv("HALOGEN_DL_PCS") ? std::getenv("HALOGEN_DL_PCS") : "0x230,0x220", pcs, npcs);
+                if (const char *m = std::getenv("HALOGEN_DL_MAX")) maxPer = std::strtoul(m, nullptr, 0);
+                if (const char *fr = std::getenv("HALOGEN_DL_FROM")) fromFrame = std::atoi(fr);
+            }
+            parse(std::getenv("HALOGEN_NATIVE_VU"), nativePcs, nnative);
+        }
+        bool isNative(uint32_t p) const
+        {
+            for (uint32_t i = 0; i < nnative; ++i) if (nativePcs[i] == p) return true;
+            return false;
+        }
+    };
+    DlRec g_dl;
+    void dlWrite(const VU1State &post, const uint8_t *data, uint32_t size, uint64_t cyc)
+    {
+        const uint32_t hdr[8] = {0x31524c44u, g_dl.pc, g_dl.top, g_dl.itop, static_cast<uint32_t>(g_vifLogFrame),
+                                 static_cast<uint32_t>(g_dl.out.size()), static_cast<uint32_t>(sizeof(VU1State)),
+                                 static_cast<uint32_t>(cyc)};
+        std::fwrite(hdr, 1, sizeof hdr, g_dl.f);
+        std::fwrite(&g_dl.pre, 1, sizeof(VU1State), g_dl.f);
+        std::fwrite(g_dl.preData.data(), 1, size, g_dl.f);
+        std::fwrite(&post, 1, sizeof(VU1State), g_dl.f);
+        std::fwrite(data, 1, size, g_dl.f);
+        std::fwrite(g_dl.out.data(), 1, g_dl.out.size(), g_dl.f);
+        std::fflush(g_dl.f);
+    }
+}
+
 void VU1Interpreter::submitXgkickChunk(uint32_t sizeBytes)
 {
     if (sizeBytes == 0u)
         return;
+    if (g_dl.active) // draw-list recorder: capture this program's PATH1 output
+        g_dl.out.insert(g_dl.out.end(), m_xgkick.packet.data(), m_xgkick.packet.data() + sizeBytes);
     if (m_activeMemory)
         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), sizeBytes);
     else if (m_activeGs)
@@ -2060,7 +2123,49 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     m_state.vf[0][1] = 0.0f;
     m_state.vf[0][2] = 0.0f;
     m_state.vf[0][3] = 1.0f;
+    const uint32_t dlPc = startPC & microAddressMask();
+    if (m_unit == Unit::VU1 && g_dl.nnative && HalogenNativeVu1 && g_dl.isNative(dlPc))
+    { // native draw list in place of interpreting this program
+        std::vector<uint8_t> gif;
+        if (HalogenNativeVu1(dlPc, m_state, vuData, dataSize, gif))
+        {
+            if (!gif.empty() && memory)
+                memory->submitGifPacket(GifPathId::Path1, gif.data(), static_cast<uint32_t>(gif.size()));
+            else if (!gif.empty())
+                gs.processGIFPacket(gif.data(), static_cast<uint32_t>(gif.size()));
+            return;
+        }
+    }
+    int dlSlot = -1;
+    if (g_dl.f && m_unit == Unit::VU1 && g_vifLogFrame >= g_dl.fromFrame)
+        for (uint32_t i = 0; i < g_dl.npcs; ++i)
+            if (g_dl.pcs[i] == dlPc && g_dl.counts[i] < g_dl.maxPer) dlSlot = static_cast<int>(i);
+    if (dlSlot >= 0)
+    {
+        g_dl.active = true;
+        g_dl.pc = dlPc; g_dl.top = top; g_dl.itop = itop;
+        g_dl.pre = m_state;
+        g_dl.preData.assign(vuData, vuData + dataSize);
+        g_dl.out.clear();
+    }
+    const uint64_t dlCycle0 = m_cycle;
     run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
+    if (dlSlot >= 0)
+    {
+        ++g_dl.counts[dlSlot];
+        dlWrite(m_state, vuData, dataSize, m_cycle - dlCycle0);
+        g_dl.active = false;
+        static bool codeDone = false;
+        if (!codeDone && std::getenv("HALOGEN_DL_REC"))
+        {
+            codeDone = true;
+            if (FILE *cf = std::fopen((std::string(std::getenv("HALOGEN_DL_REC")) + ".code").c_str(), "wb"))
+            {
+                std::fwrite(vuCode, 1, codeSize, cf);
+                std::fclose(cf);
+            }
+        }
+    }
 }
 
 void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
