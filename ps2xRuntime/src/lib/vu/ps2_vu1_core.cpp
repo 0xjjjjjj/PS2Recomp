@@ -20,10 +20,18 @@
 
 // [tmp] Task 1 (3D pipeline): current halogen display frame; defined in
 // halogen's src/main_headless_render.cpp, weak so other binaries still link.
+#ifdef _WIN32 // PE/COFF weak data is unreliable: one owner (halogen core or vif1)
+extern int g_vifLogFrame;
+#else
 __attribute__((weak)) int g_vifLogFrame = 0;
+#endif
 // [tmp] item 2: enable switch for the [tmp] per-event logs below (0 = off).
 // Halogen may provide a strong definition to re-enable. Remove with [tmp] logs.
+#ifdef _WIN32 // PE/COFF weak data is unreliable: one owner (halogen core or vif1)
+extern int g_vifTmpLog;
+#else
 __attribute__((weak)) int g_vifTmpLog = 0;
+#endif
 #define TMP_LOG(x)                                                                                                     \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -109,6 +117,7 @@ void VU1Interpreter::resetScheduler()
     m_accLatestWrite = {};
     m_nextWriteSequence = 0;
     m_efuResourceReady = 0;
+    m_commitMinReady = 0;
     m_workingClip = m_state.clip;
     m_viBranchBackupValue = 0;
     m_viBranchBackupReg = 0;
@@ -138,6 +147,64 @@ float VU1Interpreter::broadcast(const float *vf, uint8_t bc)
 static std::atomic<unsigned long long> g_tmpR7aNormCalls{0};
 static std::atomic<unsigned long long> g_tmpR7aExp255{0};
 static const bool g_tmpR7aOn = std::getenv("HALOGEN_R7A") != nullptr;
+
+// [tmp] vustat: per-start-PC VU1 cycles/pairs/budget exits per HALOGEN_VUSTAT frames
+namespace
+{
+    struct TmpVuStat
+    {
+        unsigned long long runs, resumes, cycles, pairs, budgetExits, eEnds;
+    };
+    TmpVuStat g_tmpVuStat[2048];
+    const int g_tmpVuStatEvery = [] {
+        const char *e = std::getenv("HALOGEN_VUSTAT");
+        return e ? std::atoi(e) : 0;
+    }();
+    int g_tmpVuStatNext = 0;
+    uint32_t g_tmpVuStatEngine0 = 0;
+}
+uint32_t Rcc2TargetTotal(uint32_t i) __attribute__((weak)); // [tmp] vustat: engine frame count
+static void tmpVuStatRecord(uint32_t pc, bool resumed, unsigned long long cyc, unsigned long long pairs,
+                            bool budget, bool ended)
+{
+    TmpVuStat &s = g_tmpVuStat[(pc >> 3) & 2047u];
+    (resumed ? s.resumes : s.runs) += 1;
+    s.cycles += cyc;
+    s.pairs += pairs;
+    s.budgetExits += budget ? 1 : 0;
+    s.eEnds += ended ? 1 : 0;
+    if (g_vifLogFrame < g_tmpVuStatNext)
+        return;
+    const uint32_t eng = Rcc2TargetTotal ? Rcc2TargetTotal(0) : 0;
+    if (g_tmpVuStatNext != 0)
+    {
+        const uint32_t de = eng - g_tmpVuStatEngine0;
+        unsigned long long tc = 0, tp = 0;
+        for (const TmpVuStat &t : g_tmpVuStat)
+        {
+            tc += t.cycles;
+            tp += t.pairs;
+        }
+        std::fprintf(stderr, "[tmp] vustat f=%d engineFrames=%u dEngine=%u cyc=%llu pairs=%llu cycPerEng=%llu\n",
+                     g_vifLogFrame, eng, de, tc, tp, de ? tc / de : 0ull);
+        for (uint32_t i = 0; i < 2048u; ++i)
+        {
+            const TmpVuStat &t = g_tmpVuStat[i];
+            if (t.runs + t.resumes == 0)
+                continue;
+            std::fprintf(stderr,
+                         "[tmp] vustat  pc=0x%x runs=%llu resumes=%llu cyc=%llu pairs=%llu budget=%llu eEnd=%llu\n",
+                         i << 3, t.runs, t.resumes, t.cycles, t.pairs, t.budgetExits, t.eEnds);
+        }
+    }
+    std::memset(g_tmpVuStat, 0, sizeof(g_tmpVuStat));
+    g_tmpVuStatEngine0 = eng;
+    g_tmpVuStatNext = g_vifLogFrame + g_tmpVuStatEvery;
+}
+// [tmp] HALOGEN_VU_NOFAST=1 turns off the three VU1 fast paths for in-game A/B timing
+static const bool g_tmpVuNoFast = std::getenv("HALOGEN_VU_NOFAST") != nullptr;
+static uint32_t g_tmpVuStatStartPc = 0; // [tmp] vustat: start PC of the last execute()
+static bool g_tmpVuStatResumed = false; // [tmp] vustat: current run() came from resume()
 
 float VU1Interpreter::normalizeOperand(float value) const
 {
@@ -621,6 +688,7 @@ void VU1Interpreter::updateFmacFlags(const uint8_t laneFlags[4], uint8_t dest,
     entry->valid = true;
     entry->issueCycle = m_cycle;
     entry->readyCycle = m_cycle + kFmacLatency;
+    m_commitMinReady = std::min(m_commitMinReady, entry->readyCycle);
     entry->mac = mac;
     entry->status = status;
     entry->extraSticky = extraSticky;
@@ -660,6 +728,7 @@ void VU1Interpreter::queueFsset(uint16_t immediate)
             entry.valid = true;
             entry.issueCycle = m_cycle;
             entry.readyCycle = m_cycle + kFmacLatency;
+            m_commitMinReady = std::min(m_commitMinReady, entry.readyCycle);
             entry.status = static_cast<uint32_t>(immediate) & 0xFC0u;
             entry.writesSticky = true;
             return;
@@ -679,6 +748,7 @@ void VU1Interpreter::queueClip(uint32_t clip)
             entry.valid = true;
             entry.issueCycle = m_cycle;
             entry.readyCycle = m_cycle + kFmacLatency;
+            m_commitMinReady = std::min(m_commitMinReady, entry.readyCycle);
             entry.clip = m_workingClip;
             entry.writesClip = true;
             return;
@@ -703,6 +773,7 @@ void VU1Interpreter::queueFcset(uint32_t clip)
             entry.valid = true;
             entry.issueCycle = m_cycle;
             entry.readyCycle = m_cycle + kFmacLatency;
+            m_commitMinReady = std::min(m_commitMinReady, entry.readyCycle);
             entry.clip = m_workingClip;
             entry.writesClip = true;
             return;
@@ -717,6 +788,7 @@ void VU1Interpreter::queueQ(float value, uint32_t latency, uint32_t statusDi)
     value = normalizeResult(value, ignoredFlags);
     m_fdiv.valid = true;
     m_fdiv.readyCycle = m_cycle + latency;
+    m_commitMinReady = std::min(m_commitMinReady, m_fdiv.readyCycle);
     m_fdiv.value = value;
     m_fdiv.statusDi = statusDi & 0x30u;
 }
@@ -731,6 +803,7 @@ void VU1Interpreter::queueP(float value, uint32_t latency)
         {
             entry.valid = true;
             entry.readyCycle = m_cycle + latency;
+            m_commitMinReady = std::min(m_commitMinReady, entry.readyCycle);
             entry.value = value;
             // EFU throughput is one cycle shorter than result visibility.
             m_efuResourceReady = m_cycle + (latency > 0u ? latency - 1u : 0u);
@@ -759,6 +832,7 @@ void VU1Interpreter::queueStore(uint32_t address, const uint32_t words[4], uint8
         {
             store.valid = true;
             store.readyCycle = m_cycle + 1u;
+            m_commitMinReady = std::min(m_commitMinReady, store.readyCycle);
             store.address = address;
             store.laneMask = laneMask;
             std::copy(words, words + 4, store.words.begin());
@@ -780,6 +854,7 @@ void VU1Interpreter::queueVfWrite(uint8_t reg, uint8_t laneMask,
             write = {};
             write.valid = true;
             write.readyCycle = m_cycle + latency;
+            m_commitMinReady = std::min(m_commitMinReady, write.readyCycle);
             write.sequence = ++m_nextWriteSequence;
             write.reg = reg;
             write.laneMask = laneMask;
@@ -806,6 +881,7 @@ void VU1Interpreter::queueViWrite(uint8_t reg, int32_t value, uint32_t latency)
             write = {};
             write.valid = true;
             write.readyCycle = m_cycle + latency;
+            m_commitMinReady = std::min(m_commitMinReady, write.readyCycle);
             write.sequence = ++m_nextWriteSequence;
             write.reg = reg;
             write.value = value;
@@ -827,6 +903,7 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
             write = {};
             write.valid = true;
             write.readyCycle = m_cycle + latency;
+            m_commitMinReady = std::min(m_commitMinReady, write.readyCycle);
             write.sequence = ++m_nextWriteSequence;
             write.laneMask = laneMask;
             std::copy(value, value + 4, write.value.begin());
@@ -843,6 +920,8 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
 
 void VU1Interpreter::commitReadyPipelines()
 {
+    if (m_cycle < m_commitMinReady && !g_tmpVuNoFast)
+        return;
     for (FlagPipelineEntry &entry : m_flagPipeline)
     {
         if (!entry.valid || entry.readyCycle > m_cycle)
@@ -957,6 +1036,23 @@ void VU1Interpreter::commitReadyPipelines()
         write = {};
     }
 
+    if (g_tmpVuNoFast)
+        return;
+    uint64_t minReady = std::numeric_limits<uint64_t>::max();
+    for (const FlagPipelineEntry &e : m_flagPipeline)
+        if (e.valid) minReady = std::min(minReady, e.readyCycle);
+    if (m_fdiv.valid) minReady = std::min(minReady, m_fdiv.readyCycle);
+    for (const ScalarPipelineEntry &e : m_efu)
+        if (e.valid) minReady = std::min(minReady, e.readyCycle);
+    for (const PendingStore &e : m_storePipeline)
+        if (e.valid) minReady = std::min(minReady, e.readyCycle);
+    for (const PendingVfWrite &e : m_vfWritePipeline)
+        if (e.valid) minReady = std::min(minReady, e.readyCycle);
+    for (const PendingViWrite &e : m_viWritePipeline)
+        if (e.valid) minReady = std::min(minReady, e.readyCycle);
+    for (const PendingAccWrite &e : m_accWritePipeline)
+        if (e.valid) minReady = std::min(minReady, e.readyCycle);
+    m_commitMinReady = minReady;
 }
 
 void VU1Interpreter::progressXgkick()
@@ -990,12 +1086,16 @@ void VU1Interpreter::progressXgkick()
                 m_xgkick.copiedBytes = 0u;
             }
         const uint32_t qwordOffset = m_xgkick.copiedBytes;
-        for (uint32_t i = 0; i < 16u; ++i)
-        {
+        const uint32_t source0 = (m_xgkick.sourceAddress + m_xgkick.streamBytes) % m_activeVuDataSize;
+        if (source0 + 16u <= m_activeVuDataSize && !g_tmpVuNoFast)
+            std::memcpy(m_xgkick.packet.data() + qwordOffset, m_activeVuData + source0, 16u);
+        else
+            for (uint32_t i = 0; i < 16u; ++i)
+            {
                 const uint32_t source =
                     (m_xgkick.sourceAddress + m_xgkick.streamBytes + i) % m_activeVuDataSize;
-            m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
-        }
+                m_xgkick.packet[m_xgkick.copiedBytes + i] = m_activeVuData[source];
+            }
         m_xgkick.copiedBytes += 16u;
             m_xgkick.streamBytes += 16u;
 
@@ -1282,11 +1382,8 @@ uint64_t VU1Interpreter::calculatePairReadyCycle(const DecodedInstructionPair &d
                     ready = std::max(ready, m_vfReady[access.reg][component]);
             }
         }
-        for (uint32_t reg = 1; reg < m_viReady.size(); ++reg)
-        {
-            if ((usage->viRead & (1u << reg)) != 0u)
-                ready = std::max(ready, m_viReady[reg]);
-        }
+        for (uint32_t bits = usage->viRead & 0xFFFEu; bits != 0u; bits &= bits - 1u)
+            ready = std::max(ready, m_viReady[static_cast<uint32_t>(__builtin_ctz(bits))]);
         for (uint32_t component = 0; component < 4u; ++component)
         {
             if ((usage->accRead & laneForComponent(component)) != 0u)
@@ -1871,6 +1968,8 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
 {
     resetScheduler();
     m_state.pc = startPC & microAddressMask();
+    g_tmpVuStatStartPc = m_state.pc; // [tmp] vustat
+    g_tmpVuStatResumed = false;
     m_state.ebit = false;
     m_state.haltAfterDelaySlot = false;
     m_state.stoppedByD = false;
@@ -1893,7 +1992,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
             }
         }
     }
-    const char *r3v = std::getenv("HALOGEN_R3V");
+    static const char *const r3v = std::getenv("HALOGEN_R3V"); // was a getenv per kick
     if (r3v && (startPC & microAddressMask()) == 0x210u)
     { // [tmp] r3v diagnostic: no writer in any run ever puts affine row-3
       // [0,0,0,1] into the row-3 quads (0x30 mod 0x40, low 1KB) that char's
@@ -1973,6 +2072,7 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
     m_state.itop = itop;
     m_state.stoppedByD = false;
     m_state.stoppedByT = false;
+    g_tmpVuStatResumed = true; // [tmp] vustat
     run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
 }
 
@@ -1988,6 +2088,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     const int previousRoundingMode = std::fegetround();
     const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
     const uint64_t budgetEnd = m_cycle + maxCycles;
+    const uint64_t tmpStatCycle0 = m_cycle; // [tmp] vustat
+    unsigned long long tmpStatPairs = 0;
     bool programEnded = false;
     while (m_cycle < budgetEnd && !m_stopRequested)
     {
@@ -2031,6 +2133,10 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
             break;
         }
 
+        // An XGKICK waiting on an active kick would re-evaluate every hazard once per cycle
+        if (decoded.lowerUsage.pipeline == PipelineXgkick && !g_tmpVuNoFast)
+            while (m_xgkick.active && m_cycle < budgetEnd)
+                advanceOneCycle();
         uint64_t readyCycle = calculatePairReadyCycle(decoded);
         while (readyCycle > m_cycle)
         {
@@ -2045,6 +2151,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         if (m_cycle >= budgetEnd)
             break;
 
+        ++tmpStatPairs; // [tmp] vustat
         uint8_t writtenVi = 0u;
         int32_t oldVi = 0;
         for (uint32_t reg = 1; reg < 16u; ++reg)
@@ -2221,6 +2328,9 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                   << " pc=0x" << m_state.pc << " cyc=" << std::dec << m_cycle
                   << " frame=" << g_vifLogFrame << '\n';
     }
+    if (g_tmpVuStatEvery > 0) // [tmp] vustat
+        tmpVuStatRecord(g_tmpVuStatStartPc, g_tmpVuStatResumed, m_cycle - tmpStatCycle0, tmpStatPairs,
+                        !programEnded && m_cycle >= budgetEnd, programEnded);
     if (programEnded)
     {
         flushPipelines();

@@ -10,10 +10,18 @@
 
 // [tmp] Task 1 (3D pipeline): current halogen display frame; defined in
 // halogen's src/main_headless_render.cpp, weak so other binaries still link.
+#ifdef _WIN32 // PE/COFF weak data is unreliable: one owner (halogen core or vif1)
+extern int g_vifLogFrame;
+#else
 __attribute__((weak)) int g_vifLogFrame = 0;
+#endif
 // [tmp] item 2: enable switch for the [tmp] per-event logs below (0 = off).
 // Halogen may provide a strong definition to re-enable. Remove with [tmp] logs.
+#ifdef _WIN32 // mingw drops lone weak data in archives: plain definition here
+int g_vifTmpLog = 0;
+#else
 __attribute__((weak)) int g_vifTmpLog = 0;
+#endif
 extern VU1Interpreter *g_tmpVu1; // [tmp] item 4: defined in ps2_runtime.cpp
 extern int g_tmpVuLsuTraceN; // [tmp] r3a item 1
 extern int g_tmpVuPcTraceN; // [tmp] r3a item 1

@@ -17,6 +17,14 @@
 extern int g_vifLogFrame; // [tmp] r3j window gate (defined in ps2_runtime.cpp / halogen src)
 uint32_t Rcc2TargetTotal(uint32_t i); // [tmp] r4a: defined in ps2_runtime.cpp
 
+void (*g_eeVblankHostHook)(uint64_t vsyncTick) = nullptr;
+
+bool eeDeterministicMode()
+{
+    static const bool enabled = std::getenv("HALOGEN_DET") != nullptr;
+    return enabled;
+}
+
 namespace
 {
     constexpr int KE_OK = 0;
@@ -2120,6 +2128,19 @@ void EeScheduler::processDueDeadlines()
         std::chrono::steady_clock::time_point pacingDeadline{};
         {
             std::unique_lock lock(m_eventMutex);
+            if (eeDeterministicMode())
+            {
+                // det mode: an event is due when its guest cycle has passed; no host pacing at all.
+                auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(),
+                                                  [this](const ScheduledEvent &item)
+                                                  { return item.deadlineCycle <= m_eeCycle; });
+                due.insert(due.end(), std::make_move_iterator(m_deadlines.begin()),
+                           std::make_move_iterator(firstFuture));
+                m_deadlines.erase(m_deadlines.begin(), firstFuture);
+                updateNextDeadline();
+            }
+            else
+            {
             const auto now = std::chrono::steady_clock::now();
             const bool hostPacedVblank = r3kVblankHostPaced();
             const bool turboVblank = turboVblankEnabled(); // item 5a
@@ -2195,6 +2216,7 @@ void EeScheduler::processDueDeadlines()
                        std::make_move_iterator(firstFuture));
             m_deadlines.erase(m_deadlines.begin(), firstFuture);
             updateNextDeadline();
+            }
         }
 
         std::sort(due.begin(), due.end(), [](const ScheduledEvent &left, const ScheduledEvent &right)
@@ -2301,6 +2323,8 @@ void EeScheduler::processEvent(const EeEvent &event)
         }
         ++m_vsyncTick;
         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
+        if (g_eeVblankHostHook != nullptr)
+            g_eeVblankHostHook(m_vsyncTick); // det mode: host captures/inputs at a guest-fixed point
         if ((m_vsyncTick & 1u) != 0u)
         {
             m_runtime.memory().gs().csr.fetch_or(0x2000ull, std::memory_order_acq_rel);
@@ -2470,6 +2494,22 @@ void EeScheduler::waitForEvent()
                                            });
         deadlineCycle = next->deadlineCycle;
         hostDeadline = next->hostDeadline;
+    }
+    if (eeDeterministicMode())
+    {
+        // det mode: idle time is skipped, the EE clock jumps straight to the next guest deadline.
+        if (hasTimerDeadline && (m_deadlines.empty() || m_eeCycle + timerCycles < deadlineCycle))
+            deadlineCycle = m_eeCycle + timerCycles;
+        const uint64_t skip = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
+        lock.unlock();
+        for (uint64_t remaining = skip; remaining > 0u;)
+        {
+            const uint32_t step = static_cast<uint32_t>(std::min<uint64_t>(remaining, std::numeric_limits<uint32_t>::max()));
+            accountCycles(step);
+            remaining -= step;
+        }
+        m_checkpointPending.store(true, std::memory_order_release);
+        return;
     }
     if (hasTimerDeadline)
     {
