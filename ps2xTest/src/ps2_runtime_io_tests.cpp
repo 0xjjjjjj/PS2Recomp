@@ -554,7 +554,7 @@ void register_ps2_runtime_io_tests()
             t.Equals(getRegS32(&test.ctx, 2), 0, "sceMcOpen should dispatch successfully");
 
             const int32_t fd = syncMc(test.rdram, &cmd);
-            t.IsTrue(fd > 0, "sceMcOpen should produce a positive descriptor in sceMcSync");
+            t.Equals(fd, 0, "sceMcOpen should hand out the lowest free descriptor, 0 on an idle card");
             t.Equals(cmd, 0x02, "sceMcSync should report OPEN as the last command");
 
             clearContext(test.ctx);

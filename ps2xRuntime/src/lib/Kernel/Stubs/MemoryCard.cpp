@@ -253,15 +253,6 @@ namespace ps2_stubs
             return resolved.lexically_normal();
         }
 
-        bool localtimeSafeMc(const std::time_t *value, std::tm *out)
-        {
-#ifdef _WIN32
-            return localtime_s(out, value) == 0;
-#else
-            return localtime_r(value, out) != nullptr;
-#endif
-        }
-
         std::time_t fileTimeToTimeTMc(std::filesystem::file_time_type value)
         {
             const auto systemTime = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
@@ -285,10 +276,21 @@ namespace ps2_stubs
             std::memcpy(dst, value.c_str(), value.size() + 1u);
         }
 
+        bool gmtimeSafeMc(const std::time_t *value, std::tm *out)
+        {
+#ifdef _WIN32
+            return gmtime_s(out, value) == 0;
+#else
+            return gmtime_r(value, out) != nullptr;
+#endif
+        }
+
         void writeMcDateTime(SceMcStDateTime &out, std::time_t value)
         {
+            // Cards store JST (UTC+9); games convert to the console's zone (CoN showed times 14h early).
+            const std::time_t jst = value + 9 * 60 * 60;
             std::tm tm{};
-            if (!localtimeSafeMc(&value, &tm))
+            if (!gmtimeSafeMc(&jst, &tm))
             {
                 std::memset(&out, 0, sizeof(out));
                 return;
@@ -411,24 +413,16 @@ namespace ps2_stubs
                 return kMcResultUpLimitHandle;
             }
 
-            for (int attempt = 0; attempt < 0x10000; ++attempt)
+            // The card hands out the lowest free descriptor, so fd 0 when none is open.
+            // CoN's MCA_Process (0x25c038) treats any non-zero open result as an error.
+            int32_t fd = 0;
+            while (g_mcFiles.find(fd) != g_mcFiles.end())
             {
-                if (g_mcNextFd <= 0)
-                {
-                    g_mcNextFd = 1;
-                }
-
-                const int32_t fd = g_mcNextFd++;
-                if (g_mcFiles.find(fd) != g_mcFiles.end())
-                {
-                    continue;
-                }
-
-                g_mcFiles.emplace(fd, McOpenFile{file, port, hostPath});
-                return fd;
+                ++fd;
             }
-
-            return kMcResultUpLimitHandle;
+            g_mcFiles.emplace(fd, McOpenFile{file, port, hostPath});
+            g_mcNextFd = fd + 1;
+            return fd;
         }
 
         FILE *openMcHostFile(const std::filesystem::path &hostPath, uint32_t flags)
