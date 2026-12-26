@@ -628,7 +628,8 @@ void GS::latchHostPresentationFrame()
     }
     // [tmp] r3p: per-present surface probe for round 3 item 2 (HALOGEN_R3P=1):
     // which page the display scan-out actually came from, and whether it moves.
-    if (std::getenv("HALOGEN_R3P") != nullptr)
+    static const bool r3pOn = std::getenv("HALOGEN_R3P") != nullptr; // read once: hot path
+    if (r3pOn)
     {
         static uint64_t r3pLast = ~0ull;
         static uint64_t r3pCount = 0;
@@ -1500,7 +1501,8 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     // [tmp] r3s: FRAME/DISPFB register-write stream in the char window (round 3
     // item 2): does the game ever write page 280/350 into a draw context or DISPFB
     // per frame, and does it stick?
-    if (const char *r3sEnv = std::getenv("HALOGEN_R3S"))
+    static const char *const r3sEnvOnce = std::getenv("HALOGEN_R3S"); // read once: hot path
+    if (const char *r3sEnv = r3sEnvOnce)
     {
         static int r3sLines = 0;
         const int f = g_vifLogFrame;
@@ -2113,7 +2115,8 @@ void GS::vertexKick(bool drawing)
         // [tmp] r5c item 2 A17/A19 (2026-12-23): per-frame draw-destination
         // histogram (HALOGEN_R3R=1, decimal-only prints) + r5e per-prim bbox of
         // page-targeted draws + r5f near-miss copy-sprite detector.
-        if (const char *r3rEnv = std::getenv("HALOGEN_R3R"))
+        static const char *const r3rEnvOnce = std::getenv("HALOGEN_R3R"); // read once: hot path
+        if (const char *r3rEnv = r3rEnvOnce)
         {
             struct R5E { uint64_t n = 0; int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
             static int r5cFrame = -1;
