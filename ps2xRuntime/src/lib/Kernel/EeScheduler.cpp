@@ -43,6 +43,17 @@ int eeHostClockMode()
 
 namespace
 {
+    // Interpreting the IOP for a whole vblank of catch-up costs more than the EE frame itself.
+    uint64_t hostClockIopCatchUpCycles()
+    {
+        static const uint64_t cycles = []() -> uint64_t
+        {
+            const char *v = std::getenv("HALOGEN_HC_IOP"); // EE cycles; 0 = full catch-up
+            return v != nullptr ? std::strtoull(v, nullptr, 10) : 1228800ull;
+        }();
+        return cycles;
+    }
+
     constexpr int KE_OK = 0;
     constexpr int KE_ERROR = -1;
     constexpr int KE_ILLEGAL_PRIORITY = -403;
@@ -2303,13 +2314,17 @@ void EeScheduler::processDueDeadlines()
 
         if (catchUpTo > m_eeCycle)
         {
-            // Clock catch-up outside the lock: EE timers and the IOP advance with it.
+            // Clock catch-up outside the lock; the IOP gets at most hostClockIopCatchUpCycles() of it.
+            const uint64_t iopBefore = m_iopPendingEeCycles;
             for (uint64_t remaining = catchUpTo - m_eeCycle; remaining > 0u;)
             {
                 const uint32_t step = static_cast<uint32_t>(std::min<uint64_t>(remaining, 1u << 20));
-                accountCycles(step);
+                advanceGuestCycles(step);
                 remaining -= step;
             }
+            if (const uint64_t cap = hostClockIopCatchUpCycles(); cap != 0u)
+                m_iopPendingEeCycles = std::min(m_iopPendingEeCycles, iopBefore + cap);
+            flushIopCycles();
             renewTimeSlice(); // the jump is not guest work; no round-robin rotation for it
             continue;
         }
