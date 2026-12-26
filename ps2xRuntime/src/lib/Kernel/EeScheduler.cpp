@@ -25,6 +25,22 @@ bool eeDeterministicMode()
     return enabled;
 }
 
+// Context whose COP0 Count tracks m_eeCycle while it runs (host-clock mode only).
+static R5900Context *g_hostClockCountCtx = nullptr;
+
+int eeHostClockMode()
+{
+    // HALOGEN_HOSTCLOCK=1: vblanks at 60 Hz wall time, EE clock caught up; =2 also unthrottled.
+    static const int mode = []()
+    {
+        const char *v = std::getenv("HALOGEN_HOSTCLOCK");
+        if (v == nullptr || eeDeterministicMode() || v[0] == '\0' || v[0] == '0')
+            return 0;
+        return v[0] == '2' ? 2 : 1;
+    }();
+    return mode;
+}
+
 namespace
 {
     constexpr int KE_OK = 0;
@@ -499,7 +515,13 @@ void EeScheduler::run()
             const uint32_t r3nPC = context.pc; // [tmp] r3n: pre-call pc (post-call it is gone)
             const auto r3nStart = std::chrono::steady_clock::now();
             const auto r4bC0 = std::chrono::steady_clock::now(); // [tmp] r4b
+            if (eeHostClockMode() != 0)
+            {
+                context.cop0_count = static_cast<uint32_t>(m_eeCycle);
+                g_hostClockCountCtx = &context;
+            }
             function(m_rdram, &context, &m_runtime);
+            g_hostClockCountCtx = nullptr;
             const long long r4bCUs = r4bUs(r4bC0, std::chrono::steady_clock::now()); // [tmp] r4b
             r4bCallUs += (unsigned long long)(r4bCUs > 0 ? r4bCUs : 0); // [tmp] r4b
             ++r4bCalls;                                                 // [tmp] r4b
@@ -528,11 +550,13 @@ void EeScheduler::run()
         }
         catch (const EeDispatcherTransfer &)
         {
+            g_hostClockCountCtx = nullptr;
             m_guestExecuting.store(false, std::memory_order_release);
             m_insideInterrupt = false;
         }
         catch (...)
         {
+            g_hostClockCountCtx = nullptr;
             m_guestExecuting.store(false, std::memory_order_release);
             m_running.store(false, std::memory_order_release);
             publishSnapshot();
@@ -643,6 +667,8 @@ void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
     m_eeCycle += elapsed;
     m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(elapsed);
     m_iopPendingEeCycles += elapsed;
+    if (g_hostClockCountCtx != nullptr)
+        g_hostClockCountCtx->cop0_count = static_cast<uint32_t>(m_eeCycle);
     if (m_pendingEeTimerInterrupts != 0u)
     {
         m_checkpointPending.store(true, std::memory_order_release);
@@ -770,6 +796,7 @@ int EeScheduler::startThread(int id, uint32_t arg, const R5900Context &caller, b
 
 [[noreturn]] void EeScheduler::exitCurrent(bool deleteThreadRecord)
 {
+    g_hostClockCountCtx = nullptr; // the context may move or die before the transfer
     assertExecutor();
     GuestThread *exiting = currentThread();
     assert(exiting != nullptr);
@@ -1369,6 +1396,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
 
 [[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
 {
+    g_hostClockCountCtx = nullptr; // the context may move or die before the transfer
     assertExecutor();
     GuestThread *owner = currentThread();
     assert(owner != nullptr);
@@ -1384,6 +1412,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
 
 [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
 {
+    g_hostClockCountCtx = nullptr; // the context may move or die before the transfer
     assertExecutor();
     GuestThread *owner = currentThread();
     assert(owner != nullptr);
@@ -1996,6 +2025,7 @@ void EeScheduler::removeFromWaitObject(GuestThread &item)
 
 void EeScheduler::blockCurrent(EeWaitState wait)
 {
+    g_hostClockCountCtx = nullptr; // the context may move or die before the transfer
     GuestThread *self = currentThread();
     assert(self != nullptr);
     // [tmp] r3q (round 3 item 3 A12): log every thread block with its wait
@@ -2126,6 +2156,7 @@ void EeScheduler::processDueDeadlines()
     {
         std::vector<ScheduledEvent> due;
         std::chrono::steady_clock::time_point pacingDeadline{};
+        uint64_t catchUpTo = 0u;
         {
             std::unique_lock lock(m_eventMutex);
             if (eeDeterministicMode())
@@ -2137,6 +2168,57 @@ void EeScheduler::processDueDeadlines()
                 due.insert(due.end(), std::make_move_iterator(m_deadlines.begin()),
                            std::make_move_iterator(firstFuture));
                 m_deadlines.erase(m_deadlines.begin(), firstFuture);
+                updateNextDeadline();
+            }
+            else if (eeHostClockMode() != 0)
+            {
+                // Vblanks fire at wall-clock deadlines; other events stay on the guest cycle clock.
+                const bool unthrottled = eeHostClockMode() == 2;
+                const auto isVblank = [](const ScheduledEvent &item)
+                {
+                    return item.event.type == EeEventType::VBlankStart ||
+                           item.event.type == EeEventType::VBlankEnd;
+                };
+                auto now = std::chrono::steady_clock::now();
+                for (const ScheduledEvent &item : m_deadlines)
+                {
+                    if (isVblank(item) && item.hostDeadline <= now && item.deadlineCycle > m_eeCycle)
+                        catchUpTo = std::max(catchUpTo, item.deadlineCycle);
+                }
+                if (catchUpTo == 0u)
+                {
+                    const auto isDue = [&](const ScheduledEvent &item)
+                    {
+                        return item.deadlineCycle <= m_eeCycle &&
+                               (unthrottled || !isVblank(item) || item.hostDeadline <= now);
+                    };
+                    bool anyDue = false;
+                    for (const ScheduledEvent &item : m_deadlines)
+                    {
+                        if (isDue(item))
+                            anyDue = true;
+                        else if (isVblank(item) && item.deadlineCycle <= m_eeCycle &&
+                                 (pacingDeadline == std::chrono::steady_clock::time_point{} ||
+                                  item.hostDeadline < pacingDeadline))
+                            pacingDeadline = item.hostDeadline; // guest ran ahead of wall time
+                    }
+                    if (!anyDue && pacingDeadline != std::chrono::steady_clock::time_point{})
+                    {
+                        m_eventCv.wait_until(lock, pacingDeadline, [this]()
+                                             { return !m_events.empty() ||
+                                                      m_stopRequested.load(std::memory_order_acquire); });
+                        if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
+                        {
+                            updateNextDeadline();
+                            return;
+                        }
+                        now = std::chrono::steady_clock::now();
+                    }
+                    auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(), isDue);
+                    due.insert(due.end(), std::make_move_iterator(m_deadlines.begin()),
+                               std::make_move_iterator(firstFuture));
+                    m_deadlines.erase(m_deadlines.begin(), firstFuture);
+                }
                 updateNextDeadline();
             }
             else
@@ -2219,6 +2301,19 @@ void EeScheduler::processDueDeadlines()
             }
         }
 
+        if (catchUpTo > m_eeCycle)
+        {
+            // Clock catch-up outside the lock: EE timers and the IOP advance with it.
+            for (uint64_t remaining = catchUpTo - m_eeCycle; remaining > 0u;)
+            {
+                const uint32_t step = static_cast<uint32_t>(std::min<uint64_t>(remaining, 1u << 20));
+                accountCycles(step);
+                remaining -= step;
+            }
+            renewTimeSlice(); // the jump is not guest work; no round-robin rotation for it
+            continue;
+        }
+
         std::sort(due.begin(), due.end(), [](const ScheduledEvent &left, const ScheduledEvent &right)
                   {
                       if (left.deadlineCycle != right.deadlineCycle)
@@ -2268,8 +2363,11 @@ void EeScheduler::processDueDeadlines()
                 }
                 else
                 {
+                    // Host-clock mode repays up to 2 s of missed vblanks so guest time keeps wall time.
+                    const auto maxLate = eeHostClockMode() != 0 ? std::chrono::microseconds(2000000)
+                                                                : std::chrono::microseconds(kVBlankPeriod);
                     const auto hostBase =
-                        (now - scheduled.hostDeadline > kVBlankPeriod) ? now : scheduled.hostDeadline;
+                        (now - scheduled.hostDeadline > maxLate) ? now : scheduled.hostDeadline;
                     scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                                   hostBase + kVBlankDuration,
                                   EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
@@ -2279,6 +2377,13 @@ void EeScheduler::processDueDeadlines()
                 }
             }
             processEvent(scheduled.event);
+        }
+        // Host-clock mode: one vblank per pass, so the guest runs between repaid vblanks.
+        if (eeHostClockMode() != 0 &&
+            std::any_of(due.begin(), due.end(), [](const ScheduledEvent &item)
+                        { return item.event.type == EeEventType::VBlankStart; }))
+        {
+            break;
         }
         // [tmp] r3k: with host-paced vblanks there is always something due one
         // period later, so the drain loop would never return and run() would
@@ -2495,7 +2600,7 @@ void EeScheduler::waitForEvent()
         deadlineCycle = next->deadlineCycle;
         hostDeadline = next->hostDeadline;
     }
-    if (eeDeterministicMode())
+    if (eeDeterministicMode() || eeHostClockMode() == 2)
     {
         // det mode: idle time is skipped, the EE clock jumps straight to the next guest deadline.
         if (hasTimerDeadline && (m_deadlines.empty() || m_eeCycle + timerCycles < deadlineCycle))
