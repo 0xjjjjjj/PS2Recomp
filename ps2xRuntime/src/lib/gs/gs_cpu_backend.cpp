@@ -1719,7 +1719,7 @@ void GSCpuBackend::Reset()
 void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
 {
     // [tmp] HALOGEN_GS_NORASTER=1 drops primitives only; registers, transfers and uploads still run
-    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") != nullptr;
+    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") && std::atoi(std::getenv("HALOGEN_GS_NORASTER")) > 0;
     if (noRaster)
         return;
     if (!m_async)
@@ -4312,7 +4312,7 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
     thread_local std::vector<uint8_t> snapshot;
     GSPresentationRequest shown = request;
     // Nothing to show from local memory: no raster ([tmp] switch) or the host renders elsewhere.
-    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") != nullptr;
+    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") && std::atoi(std::getenv("HALOGEN_GS_NORASTER")) > 0;
     if (noRaster)
         shown.pixelsWanted = false;
     if (!shown.pixelsWanted)
