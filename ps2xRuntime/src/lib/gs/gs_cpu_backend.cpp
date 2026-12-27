@@ -1569,7 +1569,7 @@ void GSCpuBackend::Enqueue(Command &&command)
         std::unique_lock<std::mutex> lock(m_queueMutex);
         m_queueProgress.wait(lock, [this]() { return m_queue.size() < kMaxQueuedCommands; });
         // Nothing was queued since the vblank, so this stream position is the vblank itself.
-        if (m_displayRegs)
+        if (m_displayRegs && !m_skipCapture.load(std::memory_order_relaxed))
         {
             const uint64_t tick = m_displayRegs->vsyncTick.load(std::memory_order_acquire);
             if (tick != m_lastQueuedVSync)
@@ -4311,6 +4311,15 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
     // display conversion without holding the producer-side raster lock.
     thread_local std::vector<uint8_t> snapshot;
     GSPresentationRequest shown = request;
+    // Nothing to show from local memory: no raster ([tmp] switch) or the host renders elsewhere.
+    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") != nullptr;
+    if (noRaster)
+        shown.pixelsWanted = false;
+    if (!shown.pixelsWanted)
+    {
+        m_skipCapture.store(true, std::memory_order_relaxed);
+        return PresentFromLocalMemory(shown);
+    }
     bool behind = false;
     if (m_async)
     {
@@ -4371,6 +4380,21 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
     const bool valid2 = pmode.enableCrt2 && hasDisplaySetup(request.display2, displayFrame2);
     if (!valid1 && !valid2)
         return result;
+    if (!request.pixelsWanted)
+    { // size and page only, pixels zero; same frame/failed-frame cases as the copy path
+        const GSFrameReg &shownFrame = valid1 ? displayFrame1 : displayFrame2;
+        const auto supported = [](uint32_t psm) {
+            return psm == GS_PSM_CT32 || psm == GS_PSM_CT24 || psm == GS_PSM_CT16 || psm == GS_PSM_CT16S;
+        };
+        if ((valid1 && !supported(displayFrame1.psm)) || (valid2 && !supported(displayFrame2.psm)))
+            return {};
+        result.width = valid1 && valid2 ? std::max(width1, width2) : (valid1 ? width1 : width2);
+        result.height = valid1 && valid2 ? std::max(height1, height2) : (valid1 ? height1 : height2);
+        result.pixels.assign(static_cast<size_t>(kHostFrameWidth) * std::max(result.height, 1u) * 4u, 0u);
+        result.displayFbp = shownFrame.fbp;
+        result.sourceFbp = shownFrame.fbp;
+        return result;
+    }
 
     auto copySource = [&](const GSFrameReg &displayFrame,
                           const GSDisplayReadOrigin &origin,
@@ -4486,7 +4510,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
                 // [tmp] item 5a: HALOGEN_A12FULL=1 dumps the whole 1280x448 scene
                 // buffer as frame_N_S.ppm instead of the 640-wide window.
                 static uint32_t a12full = std::getenv("HALOGEN_A12FULL") ? 1280u : 0u;
-                if (CopyFrameToHostRgba(scene, a12full ? a12full : kHostFrameWidth,
+                if (request.rightProbe &&
+                    CopyFrameToHostRgba(scene, a12full ? a12full : kHostFrameWidth,
                                         result.height, result.rightPixels, false, true,
                                         true, a12full ? 0u : a12x, 0u,
                                         a12full ? a12full : kHostFrameWidth) &&
@@ -4523,7 +4548,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
         }
         // [tmp] item 5a: same full-width option on the non-CRT branch.
         static uint32_t a12full2 = std::getenv("HALOGEN_A12FULL") ? 1280u : 0u;
-        if (CopyFrameToHostRgba(scene, a12full2 ? a12full2 : kHostFrameWidth,
+        if (request.rightProbe &&
+            CopyFrameToHostRgba(scene, a12full2 ? a12full2 : kHostFrameWidth,
                                 result.height, result.rightPixels, false, true,
                                 true, a12full2 ? 0u : a12x2, 0u,
                                 a12full2 ? a12full2 : kHostFrameWidth) &&

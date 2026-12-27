@@ -134,6 +134,12 @@ public:
     void setDebugHistoryPaused(bool paused);
     bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
     void latchHostPresentationFrame();
+    // Host present mode: pixels=false latches size/fbp only (GPU hosts); rightProbe fills the A12 window
+    void setHostPresentationMode(bool pixels, bool rightProbe)
+    {
+        m_presentPixels = pixels;
+        m_presentRightProbe = rightProbe;
+    }
     bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
                                           uint32_t &outWidth,
                                           uint32_t &outHeight,
@@ -231,6 +237,8 @@ private:
     GSFrameReg m_preferredDisplaySourceFrame{};
     uint32_t m_preferredDisplayDestFbp = 0;
     bool m_hasPreferredDisplaySource = false;
+    bool m_presentPixels = true;
+    bool m_presentRightProbe = false;
     std::vector<uint8_t> m_hostPresentationFrame;
     uint32_t m_hostPresentationWidth = 0;
     uint32_t m_hostPresentationHeight = 0;

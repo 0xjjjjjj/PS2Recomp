@@ -569,6 +569,8 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
     request.preferredSource = m_preferredDisplaySourceFrame;
     request.preferredDestFbp = m_preferredDisplayDestFbp;
     request.hasPreferredSource = m_hasPreferredDisplaySource;
+    request.pixelsWanted = m_presentPixels;
+    request.rightProbe = m_presentRightProbe;
     return request;
 }
 
@@ -596,7 +598,8 @@ void GS::latchHostPresentationFrame()
         if (m_backend)
         {
             m_backend->Flush();
-            m_backend->Sync(GSSyncReason::Presentation);
+            if (request.pixelsWanted)
+                m_backend->Sync(GSSyncReason::Presentation);
             frame = m_backend->Present(request);
         }
     }

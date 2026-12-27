@@ -288,6 +288,8 @@ struct GSPresentationRequest
     GSFrameReg preferredSource{};
     uint32_t preferredDestFbp = 0;
     bool hasPreferredSource = false;
+    bool pixelsWanted = true;   // false: size/fbp only, pixels zero (host renders elsewhere)
+    bool rightProbe = false;    // [tmp] item 7 A12: also fill PresentationFrame::rightPixels
 };
 
 struct PresentationFrame

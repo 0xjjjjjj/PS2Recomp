@@ -59,9 +59,11 @@ namespace ps2x::iop
             rebuildRoutes();
         }
 
+        // Cached by rebuildRoutes (every module load/stop/reset calls it): isLoaded builds and
+        // lowercases a key string per alias, and SifCallRpc asks per service on every call.
         bool serviceActive(const detail::IopService &service) const
         {
-            return moduleManager.isLoaded(service.moduleAliases());
+            return std::find(activeServices.begin(), activeServices.end(), &service) != activeServices.end();
         }
 
         void refreshServiceModuleKeys()
@@ -79,6 +81,10 @@ namespace ps2x::iop
 
         void rebuildRoutes()
         {
+            activeServices.clear();
+            for (const auto &service : coreServices)
+                if (service && moduleManager.isLoaded(service->moduleAliases()))
+                    activeServices.push_back(service.get());
             routes.clear();
             lastError.clear();
             for (const auto &service : coreServices)
@@ -131,6 +137,7 @@ namespace ps2x::iop
         IopHost &host;
         detail::ServiceList coreServices;
         std::unordered_map<uint32_t, detail::IopService *> routes;
+        std::vector<const detail::IopService *> activeServices; // services whose module is loaded
         std::vector<std::string> loadOutcomes;
         std::unordered_set<std::string> loggedLoadPaths;
         std::string lastError;

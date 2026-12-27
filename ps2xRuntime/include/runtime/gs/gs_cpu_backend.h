@@ -390,6 +390,7 @@ private:
     std::vector<uint8_t> m_capturedVram;
     GSPresentationRequest m_capturedDisplay{};
     std::vector<uint8_t> m_captureScratch;
+    std::atomic<bool> m_skipCapture{false}; // set once a present wants no pixels (GPU host, no raster)
     uint32_t m_rasterParticipants = 0;
     // Rebuilds the texture cache's copied page after a parallel draw into the page it holds.
     std::vector<uint8_t> m_pageRebuildScratch;
