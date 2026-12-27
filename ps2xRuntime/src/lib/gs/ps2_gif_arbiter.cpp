@@ -1,6 +1,29 @@
 #include "runtime/gs/ps2_gif_arbiter.h"
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+
+extern int g_vifLogFrame;
+namespace
+{ // [tmp] HALOGEN_GIFLOG=file (HALOGEN_GIFLOG_FROM=frame): one line per packet the GS processes
+    FILE *gifLog()
+    {
+        static FILE *f = std::getenv("HALOGEN_GIFLOG") ? std::fopen(std::getenv("HALOGEN_GIFLOG"), "w") : nullptr;
+        return f;
+    }
+    const int gifLogFrom = std::getenv("HALOGEN_GIFLOG_FROM") ? std::atoi(std::getenv("HALOGEN_GIFLOG_FROM")) : 0;
+    unsigned long long gifLogSeq = 0;
+    void gifLogPacket(int path, const uint8_t *d, uint32_t n)
+    {
+        FILE *f = gifLog();
+        if (!f || g_vifLogFrame < gifLogFrom) return;
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint32_t i = 0; i < n; ++i) h = (h ^ d[i]) * 0x100000001b3ull;
+        std::fprintf(f, "%d %llu p%d %u %016llx\n", g_vifLogFrame, gifLogSeq++, path, n,
+                     static_cast<unsigned long long>(h));
+    }
+}
 
 GifArbiter::GifArbiter(ProcessPacketFn processFn)
     : m_processFn(std::move(processFn))
@@ -33,6 +56,12 @@ void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeByte
     m_queue.push_back(std::move(pkt));
 }
 
+void HalogenGifLogMark(unsigned long long tick) // [tmp] vblank marker in the packet log (det park)
+{
+    if (FILE *f = gifLog())
+        std::fprintf(f, "V %llu f=%d\n", tick, g_vifLogFrame);
+}
+
 void GifArbiter::drain()
 {
     if (!m_processFn)
@@ -57,6 +86,7 @@ void GifArbiter::drain()
         auto &pkt = m_queue[i];
         if (!pkt.data.empty())
         {
+            gifLogPacket(static_cast<int>(pkt.pathId), pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
             m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
         }
     }

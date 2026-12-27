@@ -1179,7 +1179,7 @@ namespace
         uint32_t pcs[16]{};
         uint32_t npcs = 0, maxPer = 1500, counts[16]{};
         int fromFrame = 0;
-        bool active = false, suppress = false;
+        bool active = false;
         int slot = -1;
         uint32_t pc = 0, top = 0, itop = 0;
         VU1State pre{};
@@ -1236,8 +1236,6 @@ void VU1Interpreter::submitXgkickChunk(uint32_t sizeBytes)
         return;
     if (g_dl.active) // draw-list recorder: capture this program's PATH1 output
         g_dl.out.insert(g_dl.out.end(), m_xgkick.packet.data(), m_xgkick.packet.data() + sizeBytes);
-    if (g_dl.suppress) // check mode with native output: the native bytes are sent instead
-        return;
     if (m_activeMemory)
         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), sizeBytes);
     else if (m_activeGs)
@@ -2157,40 +2155,8 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
         g_dl.pre = m_state;
         g_dl.preData.assign(vuData, vuData + dataSize);
         g_dl.out.clear();
-        static const bool useNative = std::getenv("HALOGEN_NATIVE_VU_CHECK_USE") != nullptr; // [tmp]
-        g_dl.suppress = useNative && handled;
         run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
         g_dl.active = false;
-        g_dl.suppress = false;
-        if (useNative && handled)
-        { // keep the interpreter's internal state, replace everything compared with the native result
-            std::memcpy(vuData, nd.data(), dataSize);
-            std::memcpy(m_state.vf, ns.vf, sizeof(ns.vf));
-            std::memcpy(m_state.vi, ns.vi, sizeof(ns.vi));
-            std::memcpy(m_state.acc, ns.acc, sizeof(ns.acc));
-            m_state.q = ns.q; m_state.i = ns.i; m_state.mac = ns.mac; m_state.status = ns.status;
-            m_state.clip = ns.clip; m_state.pc = ns.pc;
-            size_t pos = 0;
-            while (pos + 16u <= ngif.size())
-            {
-                size_t end = pos;
-                while (end + 16u <= ngif.size())
-                {
-                    uint64_t tag;
-                    std::memcpy(&tag, ngif.data() + end, 8);
-                    const uint32_t nloop = tag & 0x7FFFu, flg = (tag >> 58) & 3u;
-                    uint32_t nreg = (tag >> 60) & 0xFu;
-                    if (nreg == 0u) nreg = 16u;
-                    const uint32_t q = flg == 0u ? nloop * nreg : flg == 1u ? (nloop * nreg + 1u) / 2u : nloop;
-                    end += 16u * (q + 1u);
-                    if ((tag >> 15) & 1u) break;
-                }
-                end = std::min(end, ngif.size());
-                if (memory)
-                    memory->submitGifPacket(GifPathId::Path1, ngif.data() + pos, static_cast<uint32_t>(end - pos));
-                pos = end;
-            }
-        }
         ++nk;
         const VU1State &is = m_state;
         const bool same = handled && ngif == g_dl.out && std::memcmp(nd.data(), vuData, dataSize) == 0 &&
@@ -2198,28 +2164,6 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                           std::memcmp(&ns.vi[1], &is.vi[1], 4 * 15) == 0 &&
                           std::memcmp(ns.acc, is.acc, 16) == 0 && std::memcmp(&ns.q, &is.q, 4) == 0 &&
                           ns.mac == is.mac && ns.status == is.status && ns.clip == is.clip && ns.pc == is.pc;
-        { // [tmp] fields check mode did not compare before: report the first few that differ
-            static int extra = 0;
-            if (handled && extra < 12)
-            {
-                const bool di = std::memcmp(&ns.i, &is.i, 4) != 0, dp = std::memcmp(&ns.p, &is.p, 4) != 0;
-                const bool dr = ns.r != is.r, de = ns.ebit != is.ebit || ns.haltAfterDelaySlot != is.haltAfterDelaySlot;
-                const bool ds = ns.stoppedByD != is.stoppedByD || ns.stoppedByT != is.stoppedByT;
-                const bool db = ns.branchPending != is.branchPending || ns.branchTarget != is.branchTarget ||
-                                ns.branchDelay != is.branchDelay;
-                const bool dt = ns.top != is.top || ns.itop != is.itop;
-                if (di || dp || dr || de || ds || db || dt)
-                {
-                    ++extra;
-                    uint32_t a1, b1;
-                    std::memcpy(&a1, &ns.i, 4); std::memcpy(&b1, &is.i, 4);
-                    std::fprintf(stderr, "[native-check] EXTRA f=%d pc=0x%x i=%08x/%08x p=%d r=%d ebit=%d stop=%d "
-                                 "branch=%d topitop=%d native pend=%d tgt=%x dly=%u interp pend=%d tgt=%x dly=%u\n",
-                                 g_vifLogFrame, dlPc, a1, b1, dp, dr, de, ds, db, dt, ns.branchPending,
-                                 ns.branchTarget, ns.branchDelay, is.branchPending, is.branchTarget, is.branchDelay);
-                }
-            }
-        }
         if (!handled)
             ++nfall; // fell back to the interpreter: nothing to compare
         else if (!same)
@@ -2252,15 +2196,14 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
         const auto nt0 = std::chrono::steady_clock::now();
         if (HalogenNativeVu1(dlPc, m_state, vuData, dataSize, gif))
         {
-            static const long spinNs = std::getenv("HALOGEN_NATIVE_VU_SPIN") ? // [tmp] host-speed experiment
-                                           std::atol(std::getenv("HALOGEN_NATIVE_VU_SPIN")) : 0;
-            if (spinNs > 0)
-                while (std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - nt0)
-                           .count() < spinNs) {}
             if (g_tmpVuStatEvery > 0)
                 tmpVuStatRecord(dlPc, false, 0, 0, false, true, 2,
                                 static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                     std::chrono::steady_clock::now() - nt0).count()));
+            // The interpreter submits PATH1 from inside run() under FE_TOWARDZERO, and the GS backend
+            // rasterizes with the caller's rounding mode: submit under the same mode for identical frames.
+            const int prevRound = std::fegetround();
+            std::fesetround(FE_TOWARDZERO);
             size_t pos = 0; // one submit per XGKICK, as the interpreter does: split at EOP tags
             while (pos + 16u <= gif.size())
             {
@@ -2284,6 +2227,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                     gs.processGIFPacket(gif.data() + pos, n);
                 pos = end;
             }
+            std::fesetround(prevRound);
             return;
         }
     }
