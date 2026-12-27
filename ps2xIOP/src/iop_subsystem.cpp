@@ -112,12 +112,12 @@ namespace ps2x::iop
             host.log(hle ? LogLevel::Info : LogLevel::Warning, message);
         }
 
-        // HALOGEN_NATIVE_IOP=1: these disc modules are answered natively and never interpreted.
+        // On by default (HALOGEN_NATIVE_IOP=0 interprets them): answered natively, never interpreted.
         inline static constexpr std::array<std::string_view, 6> kNativeModules{
             "usbd", "lgkbm", "lgaud", "libsd", "sdrdrv", "hello"};
         const bool nativeIop = [] {
             const char *v = std::getenv("HALOGEN_NATIVE_IOP");
-            return v != nullptr && std::atoi(v) > 0;
+            return v == nullptr || std::atoi(v) > 0;
         }();
 
         bool nativeModule(std::string_view path) const

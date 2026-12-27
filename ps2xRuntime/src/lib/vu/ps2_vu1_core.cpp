@@ -1203,7 +1203,10 @@ namespace
                 if (const char *m = std::getenv("HALOGEN_DL_MAX")) maxPer = std::strtoul(m, nullptr, 0);
                 if (const char *fr = std::getenv("HALOGEN_DL_FROM")) fromFrame = std::atoi(fr);
             }
-            parse(std::getenv("HALOGEN_NATIVE_VU"), nativePcs, nnative);
+            // Default: every program with an exact native version; HALOGEN_NATIVE_VU=0 runs the interpreter.
+            const char *nv = std::getenv("HALOGEN_NATIVE_VU");
+            if (!nv) nv = "0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x160,0xc0,0xb8";
+            if (std::strcmp(nv, "0") != 0) parse(nv, nativePcs, nnative);
             const char *ed = std::getenv("HALOGEN_ENGINE_DRAW"); // halogen's native mesh program (MSCAL 0x7ff)
             if (ed && std::strcmp(ed, "replace") == 0 && nnative < 16) nativePcs[nnative++] = 0x3FF8u;
         }
