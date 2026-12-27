@@ -97,6 +97,9 @@ struct GSDebugHistoryEntry
     bool usedPreferred = false;
 };
 
+// Observer of every primitive handed to the raster backend (halogen HUD capture); null = off
+extern void (*g_gsSubmitTap)(const GSPrimitiveBatch &batch);
+
 class GS
 {
 public:

@@ -22,6 +22,8 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 #include <iostream>
 #include <sstream>
 
+void (*g_gsSubmitTap)(const GSPrimitiveBatch &batch) = nullptr;
+
 namespace
 {
     static constexpr uint32_t kHostFrameWidth = 640u;
@@ -2228,6 +2230,8 @@ void GS::vertexKick(bool drawing)
             (void)r3rEnv;
         }
         updatePreferredDisplaySourceForDraw(batch);
+        if (g_gsSubmitTap)
+            g_gsSubmitTap(batch);
         m_backend->Submit(batch);
         recordDrawDebugEventUnlocked(needed);
     }
