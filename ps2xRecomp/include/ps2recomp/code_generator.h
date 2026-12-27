@@ -77,6 +77,10 @@ namespace ps2recomp
         // and resets it, so a loop charges about its own body length.
         uint64_t m_eeCyclesSinceCheckpoint = 0;
 
+        // How a translated instruction can observe ctx->pc: not at all, only in the
+        // READ/WRITE slow path (the pc is set there), or anywhere (store pc first)
+        enum class PcUse { None, MemorySlowPath, Always };
+        static PcUse classifyPcUse(const std::string &code);
         std::string translateInstruction(const Instruction &inst);
         std::string translateInstruction(const Instruction &inst, const MemoryAccessHint &memoryHint);
         std::string emitUnhandledInstruction(const Instruction &inst, const std::string &message);
