@@ -3917,13 +3917,29 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
         break;
     }
 
+    // Pixels can only snapshot the texture cache's live page if the transfer rectangle covers it.
+    uint32_t livePage = 0u;
+    const uint32_t dsay = m_transfer.trxpos.dsay;
+    const bool checkLive =
+        m_texturePageCache.LivePage(livePage) &&
+        spanHasPage(pageSpan(dbp, dbw, dpsm, dsax, dsay, dsax + rrw - 1u, dsay + m_transfer.trxreg.rrh - 1u),
+                    livePage / GSMem::TexturePageCache::kPageSize);
+    const auto writeFn = m_writeVramFuncs[dpsm & 0x3Fu];
+    auto put = [&](uint32_t x, uint32_t y, uint32_t value)
+    {
+        if (checkLive)
+            WriteVramUnlocked(dpsm, dbp, dbw, x, y, value);
+        else
+            writeFn(m_vram, dbp, dbw, x, y, value);
+    };
+
     if (bytesPerPixel != 0u)
     {
         auto writeDirectPixel = [&](const uint8_t *bytes)
         {
             uint32_t value = 0u;
             std::memcpy(&value, bytes, bytesPerPixel);
-            WriteVramUnlocked(dpsm, dbp, dbw, m_transferState.x, m_transferState.y, value);
+            put(m_transferState.x, m_transferState.y, value);
             advancePixel(1u);
         };
 
@@ -3939,10 +3955,46 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
             writeDirectPixel(m_uploadCarry.data());
         }
 
+        // Whole runs to the end of the row; fixed-width loads avoid a variable memcpy per pixel.
         while (m_transferState.direction == 0u && sizeBytes - offset >= bytesPerPixel)
         {
-            writeDirectPixel(data + offset);
-            offset += bytesPerPixel;
+            const uint32_t run = std::min<uint32_t>(
+                std::min<uint32_t>((sizeBytes - offset) / bytesPerPixel, rrw - column),
+                m_transferState.totalPixels - m_transferState.copiedPixels);
+            if (run == 0u)
+                break;
+            const uint8_t *src = data + offset;
+            const uint32_t x0 = dsax + column;
+            const uint32_t y = dsay + row;
+            if (dpsm == GS_PSM_CT32 && !checkLive)
+                for (uint32_t i = 0; i < run; ++i)
+                {
+                    uint32_t v;
+                    std::memcpy(&v, src + i * 4u, 4u);
+                    GSMem::PixelStorageTraits<GSMem::C32>::Write(GSMem::PageTableC32, m_vram, dbp, dbw, x0 + i, y, v);
+                }
+            else if (bytesPerPixel == 4u)
+                for (uint32_t i = 0; i < run; ++i)
+                {
+                    uint32_t v;
+                    std::memcpy(&v, src + i * 4u, 4u);
+                    put(x0 + i, y, v);
+                }
+            else if (bytesPerPixel == 2u)
+                for (uint32_t i = 0; i < run; ++i)
+                {
+                    uint16_t v;
+                    std::memcpy(&v, src + i * 2u, 2u);
+                    put(x0 + i, y, v);
+                }
+            else
+                for (uint32_t i = 0; i < run; ++i)
+                {
+                    const uint8_t *b = src + i * 3u;
+                    put(x0 + i, y, uint32_t(b[0]) | (uint32_t(b[1]) << 8u) | (uint32_t(b[2]) << 16u));
+                }
+            offset += run * bytesPerPixel;
+            advancePixel(run);
         }
 
         if (m_transferState.direction == 0u && offset < sizeBytes)
@@ -3959,7 +4011,7 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
         {
         case GS_PSM_T8:
         case GS_PSM_T8H:
-            WriteVramUnlocked(dpsm, dbp, dbw, m_transferState.x, m_transferState.y, data[offset++]);
+            put(m_transferState.x, m_transferState.y, data[offset++]);
             advancePixel(1u);
             break;
         case GS_PSM_T4:
@@ -3968,17 +4020,12 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
         {
             const uint8_t packed = data[offset++];
             const uint32_t firstPixel = m_transferState.copiedPixels;
-            WriteVramUnlocked(dpsm, dbp, dbw,
-                              dsax + column,
-                              m_transfer.trxpos.dsay + row,
-                              packed & 0x0Fu);
+            put(dsax + column, dsay + row, packed & 0x0Fu);
             if (firstPixel + 1u < m_transferState.totalPixels)
             {
                 const bool wraps = column + 1u >= rrw;
-                WriteVramUnlocked(dpsm, dbp, dbw,
-                                  dsax + (wraps ? column + 1u - rrw : column + 1u),
-                                  m_transfer.trxpos.dsay + (wraps ? row + 1u : row),
-                                  (packed >> 4u) & 0x0Fu);
+                put(dsax + (wraps ? column + 1u - rrw : column + 1u), dsay + (wraps ? row + 1u : row),
+                    (packed >> 4u) & 0x0Fu);
             }
             advancePixel(std::min<uint32_t>(2u, m_transferState.totalPixels - firstPixel));
             break;

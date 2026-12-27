@@ -2308,10 +2308,12 @@ void PS2Memory::processPendingTransfers()
     {
         if (!p.chainData.empty())
         {
-            // [tmp] r3z5b: separator so V1UNP pos values join to the CHN tags of this transfer.
-            std::cerr << "[tmp] r3z5b PROC t=" << p.r3z5Seq
-                      << " f=" << std::hex << g_vifLogFrame
-                      << std::dec << " bytes=" << p.chainData.size() << '\n';
+            // [tmp] r3z5b: separator so V1UNP pos values join to the CHN tags (HALOGEN_R3Z5_LOG=1).
+            static const bool r3z5Log = std::getenv("HALOGEN_R3Z5_LOG") != nullptr;
+            if (r3z5Log)
+                std::cerr << "[tmp] r3z5b PROC t=" << p.r3z5Seq
+                          << " f=" << std::hex << g_vifLogFrame
+                          << std::dec << " bytes=" << p.chainData.size() << '\n';
             // [tmp] r9a (round 5 item 6): dump the exact VIF1 chain bytes fed to
             // our unpack at the charcreate kick, for offline replay in the
             // vu1_harness and diff against the oracle's VU1 memory.
