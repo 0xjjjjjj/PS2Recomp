@@ -26,6 +26,8 @@ struct EeDispatcherTransfer final
 bool eeDeterministicMode();
 // Host hook run on the EE thread at each VBlankStart (after vsyncTick advances); may block.
 extern void (*g_eeVblankHostHook)(uint64_t vsyncTick);
+// Wall ns the EE thread spent blocked in the scheduler (pacing and idle waits); busy = wall - this.
+extern std::atomic<uint64_t> g_eeIdleNs;
 
 enum class EeThreadStatus : uint8_t
 {
