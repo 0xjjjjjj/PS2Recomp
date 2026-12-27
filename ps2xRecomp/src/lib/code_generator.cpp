@@ -32,6 +32,35 @@
 
 namespace ps2recomp
 {
+    CodeGenerator::PcUse CodeGenerator::classifyPcUse(const std::string &code)
+    {
+        // Anything that reaches the runtime, a helper taking rdram/ctx, a trap or the pc itself
+        static const char *const kAlways[] = {
+            "runtime", "ctx->pc", "throw", "Exception", "Trap", "Break", "_OV", "rdram",
+            "ps2_syscalls", "ps2_stubs", "Syscall", "cop0", "vu0", "VU0", "VCALL", "handle",
+            "LOAD", "STORE", "ctx)", "ctx,", "TraceGuest", "goto", "return"};
+        bool memory = false;
+        if (code.find("READ") != std::string::npos || code.find("WRITE") != std::string::npos)
+            memory = true;
+        std::string scrubbed = code;
+        // ctx itself is passed to the GPR/FPR accessors; only other ctx uses count
+        for (const char *acc : {"GPR_U32(ctx,", "GPR_S32(ctx,", "GPR_U64(ctx,", "GPR_S64(ctx,",
+                                "GPR_VEC(ctx,", "SET_GPR_U32(ctx,", "SET_GPR_S32(ctx,",
+                                "SET_GPR_ZE32(ctx,", "SET_GPR_U64(ctx,", "SET_GPR_S64(ctx,",
+                                "SET_GPR_VEC(ctx,"})
+        {
+            const std::string a(acc);
+            for (size_t pos = scrubbed.find(a); pos != std::string::npos; pos = scrubbed.find(a, pos))
+                scrubbed.replace(pos, a.size(), "GPRACC(");
+        }
+        for (const char *tok : kAlways)
+        {
+            if (scrubbed.find(tok) != std::string::npos)
+                return PcUse::Always;
+        }
+        return memory ? PcUse::MemorySlowPath : PcUse::None;
+    }
+
     const std::unordered_set<std::string> kKeywords = {
         "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool",
         "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class",

@@ -157,6 +157,8 @@ namespace ps2recomp
 
                     if (hasDecodedDelaySlot && internalTargets.contains(delaySlot->address))
                     {
+                        // The resume check below reads ctx->pc: never let a stale pc fall into it
+                        ss << "    ctx->pc = 0x" << std::hex << inst.address << "u;\n" << std::dec;
                         ss << "label_" << std::hex << delaySlot->address << std::dec << ":\n";
                     }
 
@@ -208,10 +210,25 @@ namespace ps2recomp
                         continue;
                     }
 
-                    ss << "    ctx->pc = 0x" << std::hex << inst.address << "u;\n"
-                       << std::dec;
                     const MemoryAccessHint memoryHint = resolveMemoryAccessHint(inst, constantRegisters);
-                    ss << "    " << cg.translateInstruction(inst, memoryHint);
+                    const std::string code = cg.translateInstruction(inst, memoryHint);
+                    // ctx->pc is stored only where it can be observed (see classifyPcUse)
+                    const CodeGenerator::PcUse pcUse = CodeGenerator::classifyPcUse(code);
+                    if (pcUse == CodeGenerator::PcUse::Always)
+                    {
+                        ss << "    ctx->pc = 0x" << std::hex << inst.address << "u;\n"
+                           << std::dec;
+                        ss << "    " << code;
+                    }
+                    else if (pcUse == CodeGenerator::PcUse::MemorySlowPath)
+                    {
+                        ss << "    { constexpr uint32_t ps2_inst_pc = 0x" << std::hex << inst.address
+                           << "u; " << std::dec << code << " }";
+                    }
+                    else
+                    {
+                        ss << "    " << code;
+                    }
                     if (inst.isMmio)
                     {
                         ss << " // MMIO: 0x" << std::hex << inst.mmioAddress << std::dec;

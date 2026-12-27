@@ -54,6 +54,11 @@ static inline constexpr bool Ps2IsPhysicalSpecialAddress(uint32_t physAddr)
 
 static inline constexpr bool Ps2IsSpecialAddress(uint32_t addr)
 {
+    // Every special region starts at or above the I/O base: plain RAM takes one compare
+    static_assert(PS2_IO_BASE <= PS2_VU0_CODE_BASE && PS2_IO_BASE <= PS2_GS_PRIV_REG_BASE &&
+                  PS2_IO_BASE <= PS2_BIOS_BASE && PS2_IO_BASE <= PS2_SCRATCHPAD_BASE);
+    if (addr < PS2_IO_BASE)
+        return false;
     if (Ps2IsKseg23Address(addr))
         return true;
 
