@@ -1716,11 +1716,31 @@ void GSCpuBackend::Reset()
     ResetNow();
 }
 
+namespace
+{
+std::atomic<bool> g_hostRasterOff{false};
+
+// HALOGEN_GS_NORASTER=1 forces raster off, =0 forces it on; unset: the host decides.
+bool gsRasterOff()
+{
+    static const int forced = []()
+    {
+        const char *v = std::getenv("HALOGEN_GS_NORASTER");
+        return v == nullptr ? -1 : (std::atoi(v) > 0 ? 1 : 0);
+    }();
+    return forced >= 0 ? forced == 1 : g_hostRasterOff.load(std::memory_order_relaxed);
+}
+} // namespace
+
+void GSCpuBackend::SetHostRasterOff(bool off)
+{
+    g_hostRasterOff.store(off, std::memory_order_relaxed);
+}
+
 void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
 {
-    // [tmp] HALOGEN_GS_NORASTER=1 drops primitives only; registers, transfers and uploads still run
-    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") && std::atoi(std::getenv("HALOGEN_GS_NORASTER")) > 0;
-    if (noRaster)
+    // Raster off drops primitives only; registers, transfers and uploads still run
+    if (gsRasterOff())
         return;
     if (!m_async)
     {
@@ -4312,8 +4332,7 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
     thread_local std::vector<uint8_t> snapshot;
     GSPresentationRequest shown = request;
     // Nothing to show from local memory: no raster ([tmp] switch) or the host renders elsewhere.
-    static const bool noRaster = std::getenv("HALOGEN_GS_NORASTER") && std::atoi(std::getenv("HALOGEN_GS_NORASTER")) > 0;
-    if (noRaster)
+    if (gsRasterOff())
         shown.pixelsWanted = false;
     if (!shown.pixelsWanted)
     {

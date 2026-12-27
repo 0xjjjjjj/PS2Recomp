@@ -18,6 +18,20 @@ extern int g_vifLogFrame; // [tmp] r3j window gate (defined in ps2_runtime.cpp /
 uint32_t Rcc2TargetTotal(uint32_t i); // [tmp] r4a: defined in ps2_runtime.cpp
 
 void (*g_eeVblankHostHook)(uint64_t vsyncTick) = nullptr;
+std::atomic<uint64_t> g_eeIdleNs{0};
+
+namespace
+{
+    struct EeIdleTimer // adds its lifetime to g_eeIdleNs
+    {
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~EeIdleTimer()
+        {
+            g_eeIdleNs.fetch_add(uint64_t((std::chrono::steady_clock::now() - t0).count()),
+                                 std::memory_order_relaxed);
+        }
+    };
+}
 
 bool eeDeterministicMode()
 {
@@ -2222,6 +2236,7 @@ void EeScheduler::processDueDeadlines()
                     }
                     if (!anyDue && pacingDeadline != std::chrono::steady_clock::time_point{})
                     {
+                        EeIdleTimer idle;
                         m_eventCv.wait_until(lock, pacingDeadline, [this]()
                                              { return !m_events.empty() ||
                                                       m_stopRequested.load(std::memory_order_acquire); });
@@ -2290,6 +2305,7 @@ void EeScheduler::processDueDeadlines()
 
             if (pacingDeadline != std::chrono::steady_clock::time_point{} && now < pacingDeadline)
             {
+                EeIdleTimer idle;
                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
                                      { return !m_events.empty() ||
                                               m_stopRequested.load(std::memory_order_acquire); });
@@ -2602,6 +2618,7 @@ void EeScheduler::waitForEvent()
     const bool hasTimerDeadline = timerCycles != std::numeric_limits<uint64_t>::max();
     if (m_deadlines.empty() && !hasTimerDeadline)
     {
+        EeIdleTimer idle;
         m_eventCv.wait(lock, [this]()
                        { return !m_events.empty() || m_stopRequested.load(std::memory_order_acquire); });
         return;
@@ -2653,6 +2670,8 @@ void EeScheduler::waitForEvent()
     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
                                                { return !m_events.empty() ||
                                                         m_stopRequested.load(std::memory_order_acquire); });
+    g_eeIdleNs.fetch_add(uint64_t((std::chrono::steady_clock::now() - r3mStart).count()),
+                         std::memory_order_relaxed);
     // [tmp] r3m (round 3 item 3 A7): where does the EE thread spend wall time
     // during the crawl? One line per waitForEvent call, window-gated to guest
     // frames 4700-5800 via g_vifLogFrame, capped 600. Shows the next event's

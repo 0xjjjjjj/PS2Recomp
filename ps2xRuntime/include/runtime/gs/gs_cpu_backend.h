@@ -41,6 +41,8 @@ public:
     void Reset() override;
 
     void Submit(const GSPrimitiveBatch &batch) override;
+    // Host draws the picture elsewhere: drop primitives (HALOGEN_GS_NORASTER=0/1 overrides).
+    static void SetHostRasterOff(bool off);
     void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) override;
     void BeginTransfer(const GSTransferCommand &command) override;
     void UploadImage(const uint8_t *data, uint32_t sizeBytes) override;
