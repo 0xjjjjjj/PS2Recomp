@@ -19,6 +19,8 @@ uint32_t Rcc2TargetTotal(uint32_t i); // [tmp] r4a: defined in ps2_runtime.cpp
 
 void (*g_eeVblankHostHook)(uint64_t vsyncTick) = nullptr;
 std::atomic<uint64_t> g_eeIdleNs{0};
+// Host-clock vblank period in ns, set by a host that measured its display (0: 16667 us)
+std::atomic<int64_t> g_eeHostVblankPeriodNs{0};
 
 namespace
 {
@@ -2409,8 +2411,13 @@ void EeScheduler::processDueDeadlines()
                     scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                                   hostBase + kVBlankDuration,
                                   EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
+                    const int64_t hostNs = eeHostClockMode() != 0
+                                               ? g_eeHostVblankPeriodNs.load(std::memory_order_relaxed)
+                                               : 0;
+                    const auto period = hostNs > 0 ? std::chrono::nanoseconds(hostNs)
+                                                   : std::chrono::nanoseconds(kVBlankPeriod);
                     scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
-                                  hostBase + kVBlankPeriod,
+                                  hostBase + period,
                                   EeEvent{EeEventType::VBlankStart, 0, 0});
                 }
             }

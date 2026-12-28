@@ -3,6 +3,7 @@
 #include "runtime/gs/gs_frontend.h"
 #include "ps2_log.h"
 #include <atomic>
+#include <chrono>
 #include <cstdio> // [tmp] r7a item 1a
 #include <cstring>
 #include <cstdlib> // [tmp] r3z8: getenv for HALOGEN_VUALIAS
@@ -13,6 +14,10 @@
 #include <vector>
 #include <sstream>   // [tmp] r9a
 #include <iomanip>   // [tmp] r9a
+
+int eeHostClockMode(); // EeScheduler.cpp: HALOGEN_HOSTCLOCK mode (0 off)
+// Set by a game layer whose stopwatch timer is reset each frame: past 0xFFFF it holds, not wraps
+std::atomic<bool> g_eeHostTimerSaturate{false};
 
 extern int g_vifLogFrame; // [tmp] r3z5: weak def in vendor, strong def in main_headless_render.cpp
 static uint64_t s_r3z5Vif1ChainSeq = 0; // [tmp] r3z5b: one per queued VIF1 chain transfer
@@ -193,6 +198,41 @@ static void r5jLogGsPrivWrite(uint32_t address, uint64_t value)
         576000ull,
         15734ull,
     };
+
+    // HALOGEN_HOSTCLOCK=1: an interrupt-less timer (CoN's T0) counts max(wall, guest) time
+    struct WallTimer
+    {
+        bool on = false;
+        std::chrono::steady_clock::time_point anchor{};
+        uint32_t base = 0u; // COUNT at the anchor; the guest-clock count was equal there
+        bool written = false; // anchored by a COUNT write (a stopwatch reset)
+    };
+    WallTimer g_wallTimers[4]; // EE thread only, like the timer registers
+
+    inline bool wallTimerApplies(uint32_t mode)
+    {
+        return eeHostClockMode() == 1 && (mode & kEeTimerModeCue) != 0u &&
+               (mode & (kEeTimerModeCmpe | kEeTimerModeOvfe)) == 0u;
+    }
+
+    inline uint32_t wallTimerCount(size_t index, uint32_t mode, uint32_t count)
+    {
+        WallTimer &w = g_wallTimers[index];
+        const auto now = std::chrono::steady_clock::now();
+        if (!w.on)
+        {
+            w = {true, now, count & 0xFFFFu};
+            return w.base;
+        }
+        const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now - w.anchor).count());
+        const uint64_t hz = kEeTimerClockHz[mode & kEeTimerModeClksMask];
+        const uint64_t wall = (ns / 1000000000ull) * hz + (ns % 1000000000ull) * hz / 1000000000ull;
+        const uint64_t guest = (count - w.base) & 0xFFFFu;
+        const uint64_t t = w.base + std::max(wall, guest);
+        if (w.written && g_eeHostTimerSaturate.load(std::memory_order_relaxed))
+            return static_cast<uint32_t>(std::min<uint64_t>(t, 0xFFFFu));
+        return static_cast<uint32_t>(t & 0xFFFFu);
+    }
 
     inline bool decodeEeTimerRegister(uint32_t address, size_t &timerIndex, uint32_t &offset)
     {
@@ -450,6 +490,8 @@ bool PS2Memory::initialize(size_t ramSize)
 void PS2Memory::resetEeTimers() noexcept
 {
     m_eeTimers = {};
+    for (WallTimer &w : g_wallTimers)
+        w.on = false;
 }
 
 uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
@@ -1215,9 +1257,14 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
         case kEeTimerCountOffset:
             timer.count = value & 0xFFFFu;
             timer.clockRemainder = 0u;
+            g_wallTimers[timerIndex] = {true, std::chrono::steady_clock::now(), timer.count, true};
             break;
         case kEeTimerModeOffset:
         {
+            if (g_wallTimers[timerIndex].on && wallTimerApplies(timer.mode))
+                timer.count = wallTimerCount(timerIndex, timer.mode, timer.count);
+            g_wallTimers[timerIndex] = {true, std::chrono::steady_clock::now(), timer.count & 0xFFFFu,
+                                        g_wallTimers[timerIndex].written};
             const uint32_t previousMode = timer.mode;
             const uint32_t status = (previousMode & kEeTimerModeStatusMask) & ~(value & kEeTimerModeStatusMask);
             timer.mode = (value & kEeTimerModeConfigMask) | status;
@@ -2856,6 +2903,8 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
         switch (timerOffset)
         {
         case kEeTimerCountOffset:
+            if (wallTimerApplies(timer.mode))
+                return wallTimerCount(timerIndex, timer.mode, timer.count);
             return timer.count & 0xFFFFu;
         case kEeTimerModeOffset:
             return timer.mode & (kEeTimerModeConfigMask | kEeTimerModeStatusMask);
