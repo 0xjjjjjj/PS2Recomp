@@ -743,6 +743,9 @@ bool GS::copyLatchedHostPresentationRightFrame(std::vector<uint8_t> &outPixels,
 // produced it. Written into the item-0 capture record's unused pad u16.
 uint32_t g_tmpGsProvenance = 0xFFFFFFFFu;
 
+// halogen HALOGEN_CAVELOG (item 28): GS register writes, reg 0x100 per drawing kick; null = off
+void (*g_gsEventObserver)(uint32_t reg, uint64_t value) = nullptr;
+
 // [tmp] round-2 item 4 (2026-12-21): observe-only feed for halogen's native
 // rasteriser; src/native_raster.cpp defines the strong symbol. Weak so every
 // other embedder links unchanged. Called once per GIF transfer before any
@@ -1503,6 +1506,8 @@ void GS::setIntcCauseCallback(std::function<void(uint32_t)> callback)
 
 void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
 {
+    if (g_gsEventObserver)
+        g_gsEventObserver(regAddr, value);
     // [tmp] r3s: FRAME/DISPFB register-write stream in the char window (round 3
     // item 2): does the game ever write page 280/350 into a draw context or DISPFB
     // per frame, and does it stick?
@@ -2068,6 +2073,8 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
 
 void GS::vertexKick(bool drawing)
 {
+    if (drawing && g_gsEventObserver)
+        g_gsEventObserver(0x100u, 0u);
     ++m_vtxCount;
     ++m_vtxIndex;
 
