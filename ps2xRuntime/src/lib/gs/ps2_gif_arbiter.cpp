@@ -42,6 +42,11 @@ bool GifArbiter::isImagePacket(const uint8_t *data, uint32_t sizeBytes)
     return flg == 2u || flg == 3u;
 }
 
+namespace
+{
+thread_local std::vector<std::vector<uint8_t>> t_spare; // packet buffers kept for reuse across drains
+}
+
 void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl)
 {
     if (!data || sizeBytes < 16 || !m_processFn)
@@ -51,6 +56,11 @@ void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeByte
     pkt.pathId = pathId;
     pkt.path2DirectHl = (pathId == GifPathId::Path2) && path2DirectHl;
     pkt.path3Image = (pathId == GifPathId::Path3) && isImagePacket(data, sizeBytes);
+    if (!t_spare.empty())
+    {
+        pkt.data = std::move(t_spare.back());
+        t_spare.pop_back();
+    }
     pkt.data.resize(sizeBytes);
     std::memcpy(pkt.data.data(), data, sizeBytes);
     m_queue.push_back(std::move(pkt));
@@ -90,6 +100,9 @@ void GifArbiter::drain()
             m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
         }
     }
+    for (auto &pkt : m_queue)
+        if (t_spare.size() < 64 && pkt.data.capacity() && pkt.data.capacity() <= (1u << 20))
+            t_spare.push_back(std::move(pkt.data));
     m_queue.clear();
 }
 

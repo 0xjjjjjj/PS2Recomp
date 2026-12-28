@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cfenv>
+#include "runtime/ps2_round.h"
 #include <chrono>
 #include <atomic> // [tmp] r7a item 1a
 #include <iostream> // [tmp] r3a item 1
@@ -91,6 +92,11 @@ VU1Interpreter::VU1Interpreter(Unit unit)
     reset();
 }
 
+// Reset an XGKICK without clearing its 64 KB packet: bytes are always written before they are read
+#define CLEAR_XGKICK(x) \
+    ((x).sourceAddress = (x).totalBytes = (x).copiedBytes = (x).streamBytes = (x).currentTagEnd = \
+         (x).cycleCredit = 0, (x).issueCycle = 0, (x).active = (x).currentTagEop = false)
+
 void VU1Interpreter::resetScheduler()
 {
     m_flagPipeline = {};
@@ -110,7 +116,7 @@ void VU1Interpreter::resetScheduler()
     m_vfWritePipeline = {};
     m_viWritePipeline = {};
     m_accWritePipeline = {};
-    m_xgkick = {};
+    CLEAR_XGKICK(m_xgkick);
     m_vfReady = {};
     m_viReady = {};
     m_accReady = {};
@@ -1390,7 +1396,7 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
             }
         }
     }
-    m_xgkick = {};
+    CLEAR_XGKICK(m_xgkick);
     m_xgkick.active = true;
     m_xgkick.sourceAddress = sourceAddress;
     m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
@@ -2195,7 +2201,8 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     }
     if (m_unit == Unit::VU1 && g_dl.nnative && HalogenNativeVu1 && g_dl.isNative(dlPc))
     { // native draw list in place of interpreting this program
-        std::vector<uint8_t> gif;
+        static thread_local std::vector<uint8_t> gif; // reused: allocation is slow on Windows
+        gif.clear();
         const auto nt0 = std::chrono::steady_clock::now();
         if (HalogenNativeVu1(dlPc, m_state, vuData, dataSize, gif))
         {
@@ -2205,8 +2212,8 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                                     std::chrono::steady_clock::now() - nt0).count()));
             // The interpreter submits PATH1 from inside run() under FE_TOWARDZERO, and the GS backend
             // rasterizes with the caller's rounding mode: submit under the same mode for identical frames.
-            const int prevRound = std::fegetround();
-            std::fesetround(FE_TOWARDZERO);
+            const int prevRound = ps2round::get();
+            ps2round::set(FE_TOWARDZERO);
             size_t pos = 0; // one submit per XGKICK, as the interpreter does: split at EOP tags
             while (pos + 16u <= gif.size())
             {
@@ -2230,7 +2237,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                     gs.processGIFPacket(gif.data() + pos, n);
                 pos = end;
             }
-            std::fesetround(prevRound);
+            ps2round::set(prevRound);
             return;
         }
     }
@@ -2288,8 +2295,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     m_activeGs = &gs;
     m_activeMemory = memory;
 
-    const int previousRoundingMode = std::fegetround();
-    const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
+    const int previousRoundingMode = ps2round::get();
+    const bool useVuRounding = ps2round::set(FE_TOWARDZERO) == 0;
     const uint64_t budgetEnd = m_cycle + maxCycles;
     const uint64_t tmpStatCycle0 = m_cycle; // [tmp] vustat
     const auto tmpStatT0 = g_tmpVuStatEvery > 0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -2547,5 +2554,5 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     }
     m_state.cycles = m_cycle;
     if (useVuRounding && previousRoundingMode != -1)
-        std::fesetround(previousRoundingMode);
+        ps2round::set(previousRoundingMode);
 }
