@@ -2143,6 +2143,34 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     m_state.vf[0][3] = 1.0f;
     const uint32_t dlPc = startPC & microAddressMask();
     g_halogenVu1Code = vuCode;
+    { // [tmp] r6.31c: one-shot dump of the live VU1 code image at the first kick
+      // [tmp] of each program PC, to map the .DVP.ovlytab blobs to MSCAL start PCs.
+      // [tmp] Env HALOGEN_VUDUMP=<file prefix> writes <prefix>_pc<XXXX>.bin (16 KB).
+      // [tmp] Off by default. Remove with [tmp] logs.
+        static const char *const vdump = std::getenv("HALOGEN_VUDUMP");
+        static uint32_t vseen[64];
+        static uint32_t nvseen = 0;
+        if (vdump && m_unit == Unit::VU1)
+        {
+            bool known = false;
+            for (uint32_t i = 0u; i < nvseen; ++i)
+                if (vseen[i] == dlPc) { known = true; break; }
+            if (!known && nvseen < 64u)
+            {
+                vseen[nvseen++] = dlPc;
+                char path[256];
+                std::snprintf(path, sizeof path, "%s_pc%04x.bin", vdump, dlPc);
+                if (FILE *f = std::fopen(path, "wb"))
+                {
+                    std::fwrite(vuCode, 1, codeSize, f);
+                    std::fclose(f);
+                    RUNTIME_ERROR("[tmp] r6.31c dumped " << codeSize << " bytes of VU1 code at mscal=0x"
+                                                         << std::hex << dlPc << std::dec << " f=" << g_vifLogFrame
+                                                         << " -> " << path);
+                }
+            }
+        }
+    }
     static const char *const dlCheck = std::getenv("HALOGEN_NATIVE_VU_CHECK"); // file for mismatches
     static const uint32_t dlCheckSkip = std::getenv("HALOGEN_NATIVE_VU_CHECK_SKIP") ? // e.g. engine draw 0x3ff8
         static_cast<uint32_t>(std::strtoul(std::getenv("HALOGEN_NATIVE_VU_CHECK_SKIP"), nullptr, 0)) : 0xFFFFFFFFu;
