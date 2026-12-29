@@ -18,6 +18,30 @@
 #include <mutex>
 #include <unordered_map>
 
+namespace
+{
+std::mutex g_chainSpareMu; // DMA chain buffers for reuse: a fresh one grew and was freed per kick
+std::vector<std::vector<uint8_t>> g_chainSpare;
+std::vector<uint8_t> takeChainBuf()
+{
+    std::lock_guard<std::mutex> lk(g_chainSpareMu);
+    if (g_chainSpare.empty())
+        return {};
+    std::vector<uint8_t> b = std::move(g_chainSpare.back());
+    g_chainSpare.pop_back();
+    b.clear();
+    return b;
+}
+template <class Transfers>
+void giveChainBufs(Transfers &ts)
+{
+    std::lock_guard<std::mutex> lk(g_chainSpareMu);
+    for (auto &t : ts)
+        if (t.chainData.capacity() && g_chainSpare.size() < 8u && t.chainData.capacity() <= (64u << 20))
+            g_chainSpare.push_back(std::move(t.chainData));
+}
+} // namespace
+
 // EE I/O registers (0x10000000-0x1000FFFF, word-aligned) in a flat table instead of the header's
 // unordered_map (hash lookups were ~6% of the laptop's EE time). Same semantics: operator[] makes
 // an entry (value 0), count/find see only made entries, clear drops all. Other addresses: a map.
@@ -1586,7 +1610,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     // Only bounds runaway (circular) chains: a frame's display
                     // list can hold several thousand tags.
                     const int kMaxChainTags = 1 << 20;
-                    std::vector<uint8_t> chainBuf;
+                    std::vector<uint8_t> chainBuf = takeChainBuf();
                     // [tmp] r3z5c: one seq per VIF1 drain, assigned up front so the TAG/CHN/PROC
                     // lines of one transfer share it (gaps are fine: drains that queue nothing
                     // simply have no CHN/TAG lines).
@@ -2363,6 +2387,7 @@ void PS2Memory::processPendingTransfers()
             }
         }
     }
+    giveChainBufs(m_pendingGifTransfers);
     m_pendingGifTransfers.clear();
 
     const bool hadVif0 = !m_pendingVif0Transfers.empty();
@@ -2421,6 +2446,7 @@ void PS2Memory::processPendingTransfers()
             }
         }
     }
+    giveChainBufs(m_pendingVif0Transfers);
     m_pendingVif0Transfers.clear();
 
     const bool hadVif1 = !m_pendingVif1Transfers.empty();
@@ -2503,6 +2529,7 @@ void PS2Memory::processPendingTransfers()
             }
         }
     }
+    giveChainBufs(m_pendingVif1Transfers);
     m_pendingVif1Transfers.clear();
 
     if (m_gifArbiter)
