@@ -16,6 +16,9 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -289,59 +292,89 @@ namespace ps2x::iop::detail
             return recordSize;
         }
 
-        bool addDirectoryRec(size_t parent, const std::filesystem::path &path)
+        // Lists one directory level of several host trees merged by ISO name: the first tree
+        // holding a file wins; same-named directories merge (a DVD-9's layer-1 extraction).
+        bool addDirectoryRec(size_t parent, const std::vector<std::filesystem::path> &paths)
         {
-            std::error_code error;
-            std::vector<std::filesystem::directory_entry> entries;
-            for (
-                std::filesystem::directory_iterator iterator(path, std::filesystem::directory_options::skip_permission_denied, error),
-                end;
-                !error && iterator != end;
-                iterator.increment(error))
+            struct Merged
             {
-                const std::filesystem::directory_entry &entry = *iterator;
-                if (entry.is_symlink(error))
+                std::filesystem::path hostPath;
+                bool directory = false;
+                uint64_t size = 0u;
+                std::vector<std::filesystem::path> dirPaths;
+            };
+            std::map<std::string, Merged> merged;
+            for (const std::filesystem::path &path : paths)
+            {
+                std::error_code error;
+                for (
+                    std::filesystem::directory_iterator iterator(path, std::filesystem::directory_options::skip_permission_denied, error),
+                    end;
+                    !error && iterator != end;
+                    iterator.increment(error))
                 {
-                    error.clear();
-                    continue;
+                    const std::filesystem::directory_entry &entry = *iterator;
+                    std::error_code entryError;
+                    if (entry.is_symlink(entryError))
+                        continue;
+                    entryError.clear();
+                    const bool directory = entry.is_directory(entryError);
+                    if (entryError || (!directory && !entry.is_regular_file(entryError)) || entryError)
+                        continue;
+                    const std::string name = isoName(entry.path(), directory);
+                    auto found = merged.find(name);
+                    if (found != merged.end())
+                    {
+                        if (directory && found->second.directory)
+                            found->second.dirPaths.push_back(entry.path());
+                        continue;
+                    }
+                    Merged item;
+                    item.hostPath = entry.path();
+                    item.directory = directory;
+                    if (directory)
+                        item.dirPaths.push_back(entry.path());
+                    else
+                    {
+                        item.size = entry.file_size(entryError);
+                        if (entryError)
+                            continue;
+                    }
+                    merged.emplace(name, std::move(item));
                 }
-                error.clear();
-                if (entry.is_directory(error) || entry.is_regular_file(error))
-                    entries.push_back(entry);
-                error.clear();
             }
 
-            std::sort(entries.begin(), entries.end(),
-                      [](const auto &lhs, const auto &rhs)
-                      {
-                          return isoName(lhs.path(), lhs.is_directory()) < isoName(rhs.path(), rhs.is_directory());
-                      });
-
-            for (const auto &entry : entries)
+            for (auto &[name, item] : merged)
             {
-                error.clear();
-                const bool directory = entry.is_directory(error);
-                if (error)
-                    continue;
                 Node node;
-                node.hostPath = entry.path();
-                node.identifier = isoName(entry.path(), directory);
+                node.hostPath = item.hostPath;
+                node.identifier = name;
                 node.parent = parent;
-                node.directory = directory;
-                if (!directory)
-                {
-                    const uint64_t fileSize = entry.file_size(error);
-                    if (error)
-                        continue;
-                    node.size = static_cast<uint32_t>(std::min<uint64_t>(fileSize, std::numeric_limits<uint32_t>::max()));
-                }
+                node.directory = item.directory;
+                if (!item.directory)
+                    node.size = static_cast<uint32_t>(std::min<uint64_t>(item.size, std::numeric_limits<uint32_t>::max()));
                 const size_t index = m_nodes.size();
                 m_nodes.push_back(std::move(node));
                 m_nodes[parent].children.push_back(index);
-                if (directory && !addDirectoryRec(index, entry.path()))
+                if (item.directory && !addDirectoryRec(index, item.dirPaths))
                     return false;
             }
             return true;
+        }
+
+        // Second-layer tree merged under the cd root: $PS2X_CD_LAYER1, else "<root>-layer1".
+        static std::filesystem::path layer1Root(const std::filesystem::path &rootPath)
+        {
+            std::error_code error;
+            const char *env = std::getenv("PS2X_CD_LAYER1");
+            if (env != nullptr && *env != '\0')
+                return std::filesystem::is_directory(env, error) ? std::filesystem::path(env) : std::filesystem::path();
+            std::filesystem::path trimmed = rootPath;
+            if (!trimmed.has_filename())
+                trimmed = trimmed.parent_path();
+            std::filesystem::path sibling = trimmed;
+            sibling += "-layer1";
+            return std::filesystem::is_directory(sibling, error) ? sibling : std::filesystem::path();
         }
 
         const Node *nodeForSector(uint32_t lsn) const
@@ -369,7 +402,14 @@ namespace ps2x::iop::detail
             root.parent = 0u;
             root.directory = true;
             m_nodes.push_back(std::move(root));
-            if (!addDirectoryRec(0u, rootPath))
+            std::vector<std::filesystem::path> roots = {rootPath};
+            const std::filesystem::path layer1 = layer1Root(rootPath);
+            if (!layer1.empty())
+            {
+                roots.push_back(layer1);
+                std::fprintf(stderr, "[virtual-disc] layer 1 merged from %s\n", layer1.string().c_str());
+            }
+            if (!addDirectoryRec(0u, roots))
                 return false;
 
             for (Node &node : m_nodes)
