@@ -586,7 +586,7 @@ bool PS2Memory::initialize(size_t ramSize)
 
 namespace
 {
-// Timer steps wait while no count can reach compare/overflow: the summed step is the same (remainder)
+// Timer steps wait while no count can reach compare/overflow (remainder carried: same result)
 uint64_t g_timerPend = 0, g_timerRoom = 0; // EE thread only, like the timer registers
 const void *g_timerOwner = nullptr;      // the PS2Memory that defers (one per process)
 const bool g_timerDefer = []() // HALOGEN_EE_TIMER_DEFER=0: step the timers on every advance
