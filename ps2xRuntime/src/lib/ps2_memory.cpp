@@ -18,6 +18,11 @@
 #include <mutex>
 #include <unordered_map>
 
+namespace ps2host
+{
+std::chrono::steady_clock::time_point now(); // Kernel/HostWait.cpp: steady_clock::now(), cheaper on Windows
+}
+
 namespace
 {
 std::mutex g_chainSpareMu; // DMA chain buffers for reuse: a fresh one grew and was freed per kick
@@ -315,7 +320,7 @@ static void r5jLogGsPrivWrite(uint32_t address, uint64_t value)
     inline uint32_t wallTimerCount(size_t index, uint32_t mode, uint32_t count)
     {
         WallTimer &w = g_wallTimers[index];
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = ps2host::now();
         if (!w.on)
         {
             w = {true, now, count & 0xFFFFu};

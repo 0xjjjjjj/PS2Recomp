@@ -587,6 +587,11 @@ namespace ps2x::iop::detail
     void IopSpu2::generate(uint32_t frames, std::vector<int16_t> &out)
     {
         out.reserve(out.size() + frames * 2u);
+        // Voices on at the start (nothing keys one on inside this loop): the others are skipped
+        uint32_t live[2] = {0u, 0u};
+        for (uint32_t c = 0; c < 2u; ++c)
+            for (uint32_t i = 0; i < kVoicesPerCore; ++i)
+                if (m_cores[c].voices[i].phase != Phase::Off) live[c] |= 1u << i;
         for (uint32_t frame = 0; frame < frames; ++frame)
         {
             if (m_admaFrame == 0u)
@@ -604,8 +609,9 @@ namespace ps2x::iop::detail
                 const uint32_t vmixR = core.regs[kRegVmixR / 2u] | (static_cast<uint32_t>(core.regs[kRegVmixR / 2u + 1u]) << 16u);
                 int32_t dryL = 0;
                 int32_t dryR = 0;
-                for (uint32_t i = 0; i < kVoicesPerCore; ++i)
+                for (uint32_t bits = live[coreIndex]; bits != 0u; bits &= bits - 1u)
                 {
+                    const uint32_t i = static_cast<uint32_t>(__builtin_ctz(bits));
                     Voice &voice = core.voices[i];
                     if (voice.phase == Phase::Off)
                         continue;

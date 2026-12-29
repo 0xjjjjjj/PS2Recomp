@@ -1,5 +1,6 @@
 // Short host sleeps with sub-millisecond accuracy for the EE scheduler's wall-clock waits.
 #include <chrono>
+#include <cstdint>
 #include <thread>
 
 #ifdef _WIN32
@@ -15,6 +16,31 @@
 
 namespace ps2host
 {
+// steady_clock::now() without mingw's clock_gettime (two 64-bit divides): QPC times 1e9/f when exact
+std::chrono::steady_clock::time_point now()
+{
+#ifdef _WIN32
+    static const int64_t mul = []
+    {
+        LARGE_INTEGER f, c;
+        if (!QueryPerformanceFrequency(&f) || f.QuadPart <= 0 || 1000000000LL % f.QuadPart != 0) return int64_t(0);
+        const int64_t m = 1000000000LL / f.QuadPart;
+        const auto a = std::chrono::steady_clock::now();
+        QueryPerformanceCounter(&c);
+        const auto b = std::chrono::steady_clock::now();
+        const auto mine = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(c.QuadPart * m));
+        return mine >= a && mine <= b ? m : int64_t(0); // same clock and epoch, else keep the library's
+    }();
+    if (mul)
+    {
+        LARGE_INTEGER c;
+        QueryPerformanceCounter(&c);
+        return std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(c.QuadPart * mul));
+    }
+#endif
+    return std::chrono::steady_clock::now();
+}
+
 void sleepPrecise(std::chrono::nanoseconds d)
 {
     if (d.count() <= 0) return;

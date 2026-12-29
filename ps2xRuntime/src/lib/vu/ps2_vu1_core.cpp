@@ -2233,7 +2233,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     { // native draw list in place of interpreting this program
         static std::vector<uint8_t> gif; // EE thread only; reused (Windows malloc), no mingw emulated TLS
         gif.clear();
-        const auto nt0 = std::chrono::steady_clock::now();
+        const auto nt0 = g_tmpVuStatEvery > 0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         if (HalogenNativeVu1(dlPc, m_state, vuData, dataSize, gif))
         {
             if (g_tmpVuStatEvery > 0)

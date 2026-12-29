@@ -62,8 +62,7 @@ void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeByte
         pkt.data = std::move(t_spare.back());
         t_spare.pop_back();
     }
-    pkt.data.resize(sizeBytes);
-    std::memcpy(pkt.data.data(), data, sizeBytes);
+    pkt.data.assign(data, data + sizeBytes); // one copy: resize would zero-fill the grown part first
     m_queue.push_back(std::move(pkt));
 }
 

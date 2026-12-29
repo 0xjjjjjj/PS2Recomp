@@ -28,6 +28,7 @@ std::atomic<uint64_t> g_eePaceOverNs{0}, g_eePaceOverMaxNs{0}, g_eePaceWaits{0};
 namespace ps2host
 {
 void sleepPrecise(std::chrono::nanoseconds d); // HostWait.cpp
+std::chrono::steady_clock::time_point now();   // HostWait.cpp: steady_clock::now(), cheaper on Windows
 }
 
 namespace
@@ -53,7 +54,7 @@ namespace
         for (;;)
         {
             if (pred()) return true;
-            const auto now = std::chrono::steady_clock::now();
+            const auto now = ps2host::now();
             if (now >= deadline) return false;
             lock.unlock();
             ps2host::sleepPrecise(std::min<std::chrono::nanoseconds>(deadline - now, std::chrono::microseconds(500)));
@@ -447,9 +448,9 @@ void EeScheduler::run()
                 publishIdleDebugContext();
                 publishSnapshot();
                 { // [tmp] r4b: host time blocked with no runnable thread
-                    const auto r4bW0 = std::chrono::steady_clock::now();
+                    const auto r4bW0 = r4aOn ? ps2host::now() : std::chrono::steady_clock::time_point{};
                     waitForEvent();
-                    const long long wUs = r4bUs(r4bW0, std::chrono::steady_clock::now());
+                    const long long wUs = r4aOn ? r4bUs(r4bW0, ps2host::now()) : 0;
                     r4bWaitUs += (unsigned long long)(wUs > 0 ? wUs : 0);
                     ++r4bWaits;
                 }
@@ -586,8 +587,9 @@ void EeScheduler::run()
             // ~0.32 s between vblanks during the crawl (run item3a7: the EE
             // thread is NOT in waitForEvent; something else holds it).
             const uint32_t r3nPC = context.pc; // [tmp] r3n: pre-call pc (post-call it is gone)
-            const auto r3nStart = std::chrono::steady_clock::now();
-            const auto r4bC0 = std::chrono::steady_clock::now(); // [tmp] r4b
+            const bool r4Time = r4aOn || r3nTraceEnabled(); // [tmp] r4b/r3n timers only when printed
+            const auto r3nStart = r4Time ? ps2host::now() : std::chrono::steady_clock::time_point{};
+            const auto r4bC0 = r3nStart; // [tmp] r4b
             if (eeHostClockMode() != 0)
             {
                 context.cop0_count = static_cast<uint32_t>(m_eeCycle);
@@ -595,7 +597,7 @@ void EeScheduler::run()
             }
             function(m_rdram, &context, &m_runtime);
             g_hostClockCountCtx = nullptr;
-            const long long r4bCUs = r4bUs(r4bC0, std::chrono::steady_clock::now()); // [tmp] r4b
+            const long long r4bCUs = r4Time ? r4bUs(r4bC0, ps2host::now()) : 0; // [tmp] r4b
             r4bCallUs += (unsigned long long)(r4bCUs > 0 ? r4bCUs : 0); // [tmp] r4b
             ++r4bCalls;                                                 // [tmp] r4b
             if ((unsigned long long)r4bCUs > r4bCallMax)               // [tmp] r4b
@@ -2252,7 +2254,7 @@ void EeScheduler::processDueDeadlines()
                     return item.event.type == EeEventType::VBlankStart ||
                            item.event.type == EeEventType::VBlankEnd;
                 };
-                auto now = std::chrono::steady_clock::now();
+                auto now = ps2host::now();
                 for (const ScheduledEvent &item : m_deadlines)
                 {
                     if (isVblank(item) && item.hostDeadline <= now && item.deadlineCycle > m_eeCycle)
