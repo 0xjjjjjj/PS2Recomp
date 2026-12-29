@@ -44,7 +44,7 @@ bool GifArbiter::isImagePacket(const uint8_t *data, uint32_t sizeBytes)
 
 namespace
 {
-thread_local std::vector<std::vector<uint8_t>> t_spare; // packet buffers kept for reuse across drains
+std::vector<std::vector<uint8_t>> t_spare; // reused packet buffers (EE thread; no mingw emulated TLS)
 }
 
 void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl)

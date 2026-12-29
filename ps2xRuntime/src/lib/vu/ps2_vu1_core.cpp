@@ -2231,7 +2231,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
     }
     if (m_unit == Unit::VU1 && g_dl.nnative && HalogenNativeVu1 && g_dl.isNative(dlPc))
     { // native draw list in place of interpreting this program
-        static thread_local std::vector<uint8_t> gif; // reused: allocation is slow on Windows
+        static std::vector<uint8_t> gif; // EE thread only; reused (Windows malloc), no mingw emulated TLS
         gif.clear();
         const auto nt0 = std::chrono::steady_clock::now();
         if (HalogenNativeVu1(dlPc, m_state, vuData, dataSize, gif))
