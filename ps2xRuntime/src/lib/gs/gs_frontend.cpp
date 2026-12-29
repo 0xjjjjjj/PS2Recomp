@@ -1134,8 +1134,19 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
     };
     constexpr uint32_t kIdleTail = 4; // >= 3 kicks: these loops leave the same registers and queue
     // Loops of a tag whose kicks nobody reads (raster off, HUD tap drops them): count advance only
+    // halogen: raster off and no submit tap: no kick is read, so geometry-only tags are skipped whole
+    const bool lite = idleOn && !idleCheck && !g_gsSubmitTap && !g_gsEventObserver && m_debugHistoryPaused &&
+                      gsHostRasterOffNow();
     auto idleLoops = [&](const uint8_t *regs, uint32_t nreg, uint32_t nloop) -> uint32_t
     {
+        if (lite)
+        {
+            for (uint32_t r = 0; r < nreg; ++r)
+                if (!((0xB43Eu >> regs[r]) & 1u)) // RGBAQ ST UV XYZF2 XYZ2 FOG XYZF3 XYZ3 NOP
+                    return 0;
+            m_vtxCount = 0;
+            return nloop;
+        }
         const uint32_t type = static_cast<uint32_t>(m_prim.type);
         if (!idleOn || type > GS_PRIM_TRISTRIP || !m_debugHistoryPaused || g_gsEventObserver ||
             !gsHostRasterOffNow()) // trifan keeps its first vertex: not uniform per loop
@@ -1223,7 +1234,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
                                       obsCtx.xyoffset.ofy);
             }
             uint32_t loop0 = 0; // loops before it only advance the vertex count (idleLoops)
-            if (i6Geom && nloop > kIdleTail && i6Payload <= sizeBytes - offset)
+            if (i6Geom && (nloop > kIdleTail || lite) && i6Payload <= sizeBytes - offset)
             {
                 const IdleState pre = idleSave();
                 loop0 = idleLoops(regs, nreg, nloop);
@@ -2252,8 +2263,11 @@ void GS::vertexKick(bool drawing)
 
     static const bool r3rSet = std::getenv("HALOGEN_R3R") != nullptr;
     const GSContext &kickCtx = m_ctx[m_prim.ctxt ? 1 : 0];
-    if (drawing && m_backend && m_prim.type != GS_PRIM_SPRITE && !r3rSet && g_gsSubmitTapWants &&
-        gsHostRasterOffNow() && !g_gsSubmitTapWants(kickCtx))
+    // halogen: with raster off and no submit tap nothing reads a batch, sprites included
+    const bool unread = !r3rSet && gsHostRasterOffNow() &&
+                        (!g_gsSubmitTap || (m_prim.type != GS_PRIM_SPRITE && g_gsSubmitTapWants &&
+                                            !g_gsSubmitTapWants(kickCtx)));
+    if (drawing && m_backend && unread)
     { // nobody reads the batch: Submit drops it, the tap would too; the display-source check stays
         if (m_hasPreferredDisplaySource && kickCtx.frame.fbp == m_preferredDisplayDestFbp)
             m_hasPreferredDisplaySource = false;
