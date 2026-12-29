@@ -1065,6 +1065,101 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
         }
     });
 
+    // HALOGEN_GS_IDLE_GEOM=0 or FPLOG token "noidle": process every loop of idle geometry tags
+    static const bool idleOn = []()
+    {
+        const char *v = std::getenv("HALOGEN_GS_IDLE_GEOM"), *fl = std::getenv("HALOGEN_FPLOG");
+        return !(v && std::atoi(v) == 0) && !(fl && std::strstr(fl, "noidle")) &&
+               std::getenv("HALOGEN_R3R") == nullptr;
+    }();
+    // =2: every idle tag also runs in full from the same state and the two results are compared
+    static const bool idleCheck = std::getenv("HALOGEN_GS_IDLE_GEOM") &&
+                                  std::atoi(std::getenv("HALOGEN_GS_IDLE_GEOM")) == 2;
+    struct IdleState
+    {
+        GSVertex q[kMaxVerts];
+        int count, index;
+        uint8_t r, g, b, a, fog;
+        float s, t, qf;
+        uint16_t u, v;
+    };
+    auto idleSave = [&]()
+    {
+        IdleState st;
+        std::copy(m_vtxQueue, m_vtxQueue + kMaxVerts, st.q);
+        st.count = m_vtxCount;
+        st.index = m_vtxIndex;
+        st.r = m_curR, st.g = m_curG, st.b = m_curB, st.a = m_curA, st.fog = m_curFog;
+        st.s = m_curS, st.t = m_curT, st.qf = m_curQ, st.u = m_curU, st.v = m_curV;
+        return st;
+    };
+    auto idleLoad = [&](const IdleState &st)
+    {
+        std::copy(st.q, st.q + kMaxVerts, m_vtxQueue);
+        m_vtxCount = st.count;
+        m_vtxIndex = st.index;
+        m_curR = st.r, m_curG = st.g, m_curB = st.b, m_curA = st.a, m_curFog = st.fog;
+        m_curS = st.s, m_curT = st.t, m_curQ = st.qf, m_curU = st.u, m_curV = st.v;
+    };
+    auto idleCompare = [&](const IdleState &x, const IdleState &y)
+    {
+        static uint64_t tags = 0, bad = 0;
+        bool same = x.count == y.count && x.index == y.index && x.r == y.r && x.g == y.g &&
+                    x.b == y.b && x.a == y.a && x.fog == y.fog && x.u == y.u && x.v == y.v &&
+                    std::memcmp(&x.s, &y.s, 4) == 0 && std::memcmp(&x.t, &y.t, 4) == 0 &&
+                    std::memcmp(&x.qf, &y.qf, 4) == 0;
+        for (int i = 0; i < kMaxVerts && same; ++i)
+        {
+            const GSVertex &a = x.q[i], &b = y.q[i];
+            same = std::memcmp(&a.x, &b.x, 4) == 0 && std::memcmp(&a.y, &b.y, 4) == 0 &&
+                   std::memcmp(&a.z, &b.z, 8) == 0 && a.r == b.r && a.g == b.g && a.b == b.b &&
+                   a.a == b.a && std::memcmp(&a.q, &b.q, 4) == 0 && std::memcmp(&a.s, &b.s, 4) == 0 &&
+                   std::memcmp(&a.t, &b.t, 4) == 0 && a.u == b.u && a.v == b.v && a.fog == b.fog;
+        }
+        ++tags;
+        if (!same)
+            ++bad;
+        if ((!same && bad <= 8) || (tags & 0xFFFFu) == 0u)
+            std::fprintf(stderr, "[gs-idle-check] tags=%llu differ=%llu prim=%u count=%d/%d\n",
+                         static_cast<unsigned long long>(tags), static_cast<unsigned long long>(bad),
+                         static_cast<unsigned>(m_prim.type), x.count, y.count);
+    };
+    constexpr uint32_t kIdleTail = 4; // >= 3 kicks: these loops leave the same registers and queue
+    // Loops of a tag whose kicks nobody reads (raster off, HUD tap drops them): count advance only
+    auto idleLoops = [&](const uint8_t *regs, uint32_t nreg, uint32_t nloop) -> uint32_t
+    {
+        const uint32_t type = static_cast<uint32_t>(m_prim.type);
+        if (!idleOn || type > GS_PRIM_TRISTRIP || !m_debugHistoryPaused || g_gsEventObserver ||
+            !gsHostRasterOffNow()) // trifan keeps its first vertex: not uniform per loop
+            return 0;
+        uint32_t kicks = 0;
+        for (uint32_t r = 0; r < nreg; ++r)
+        {
+            const uint8_t d = regs[r];
+            if (d == 0x4 || d == 0x5 || d == 0xC || d == 0xD)
+                ++kicks;
+            else if (d != 0x1 && d != 0x2 && d != 0x3 && d != 0xA && d != 0xF)
+                return 0; // PRIM / A+D may change the context mid-tag
+        }
+        const GSContext &c = m_ctx[m_prim.ctxt ? 1 : 0];
+        if (m_hasPreferredDisplaySource && c.frame.fbp == m_preferredDisplayDestFbp)
+            return 0; // a drawing kick clears the display-source pick
+        if (g_gsSubmitTap && (!g_gsSubmitTapWants || g_gsSubmitTapWants(c)))
+            return 0; // tapped: only a tapped prim changes what the tap wants
+        static constexpr uint8_t kNeed[5] = {1, 2, 2, 3, 3}, kKeep[5] = {0, 0, 1, 0, 2};
+        const int need = kNeed[type], keep = kKeep[type];
+        const uint32_t skip = nloop - kIdleTail;
+        uint64_t n = static_cast<uint64_t>(skip) * kicks;
+        m_vtxIndex += static_cast<int>(n);
+        int cnt = m_vtxCount;
+        for (; n && cnt != keep; --n) // to the steady state, then whole periods drop out
+            cnt = cnt + 1 >= need ? keep : cnt + 1;
+        for (n %= static_cast<uint64_t>(need - keep); n; --n)
+            cnt = cnt + 1 >= need ? keep : cnt + 1;
+        m_vtxCount = cnt;
+        return skip;
+    };
+
     uint32_t offset = 0;
     while (offset + 16 <= sizeBytes)
     {
@@ -1119,7 +1214,28 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
                                       g_vifLogFrame, obsCtx.xyoffset.ofx,
                                       obsCtx.xyoffset.ofy);
             }
-            for (uint32_t loop = 0; loop < nloop; ++loop)
+            uint32_t loop0 = 0; // loops before it only advance the vertex count (idleLoops)
+            if (i6Geom && nloop > kIdleTail && i6Payload <= sizeBytes - offset)
+            {
+                const IdleState pre = idleSave();
+                loop0 = idleLoops(regs, nreg, nloop);
+                if (loop0 && idleCheck)
+                { // both ways from the same state: the tail alone, then every loop
+                    const uint8_t *p = data + offset + loop0 * nreg * 16u;
+                    for (uint32_t i = 0; i < (nloop - loop0) * nreg; ++i, p += 16)
+                        writeRegisterPacked(regs[i % nreg], loadLE64(p), loadLE64(p + 8));
+                    const IdleState fast = idleSave();
+                    idleLoad(pre);
+                    p = data + offset;
+                    for (uint32_t i = 0; i < nloop * nreg; ++i, p += 16)
+                        writeRegisterPacked(regs[i % nreg], loadLE64(p), loadLE64(p + 8));
+                    idleCompare(fast, idleSave());
+                    offset += i6Payload;
+                    continue;
+                }
+            }
+            offset += loop0 * nreg * 16u;
+            for (uint32_t loop = loop0; loop < nloop; ++loop)
             {
                 for (uint32_t r = 0; r < nreg; ++r)
                 {

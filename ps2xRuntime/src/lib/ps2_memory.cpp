@@ -18,6 +18,30 @@
 #include <mutex>
 #include <unordered_map>
 
+namespace
+{
+std::mutex g_chainSpareMu; // DMA chain buffers for reuse: a fresh one grew and was freed per kick
+std::vector<std::vector<uint8_t>> g_chainSpare;
+std::vector<uint8_t> takeChainBuf()
+{
+    std::lock_guard<std::mutex> lk(g_chainSpareMu);
+    if (g_chainSpare.empty())
+        return {};
+    std::vector<uint8_t> b = std::move(g_chainSpare.back());
+    g_chainSpare.pop_back();
+    b.clear();
+    return b;
+}
+template <class Transfers>
+void giveChainBufs(Transfers &ts)
+{
+    std::lock_guard<std::mutex> lk(g_chainSpareMu);
+    for (auto &t : ts)
+        if (t.chainData.capacity() && g_chainSpare.size() < 8u && t.chainData.capacity() <= (64u << 20))
+            g_chainSpare.push_back(std::move(t.chainData));
+}
+} // namespace
+
 // EE I/O registers (0x10000000-0x1000FFFF, word-aligned) in a flat table instead of the header's
 // unordered_map (hash lookups were ~6% of the laptop's EE time). Same semantics: operator[] makes
 // an entry (value 0), count/find see only made entries, clear drops all. Other addresses: a map.
@@ -560,38 +584,27 @@ bool PS2Memory::initialize(size_t ramSize)
     }
 }
 
-void PS2Memory::resetEeTimers() noexcept
+namespace
 {
-    m_eeTimers = {};
-    for (WallTimer &w : g_wallTimers)
-        w.on = false;
-}
-
-uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
+// Timer steps wait while no count can reach compare/overflow (remainder carried: same result)
+uint64_t g_timerPend = 0, g_timerRoom = 0; // EE thread only, like the timer registers
+const void *g_timerOwner = nullptr;      // the PS2Memory that defers (one per process)
+const bool g_timerDefer = []() // HALOGEN_EE_TIMER_DEFER=0: step the timers on every advance
 {
-    if (eeCycles == 0u)
-    {
-        return 0u;
-    }
-    try
-    {
-        m_ipu.advance(eeCycles);
-        serviceIpuDma();
-    }
-    catch (...)
-    {
-    }
+    const char *v = std::getenv("HALOGEN_EE_TIMER_DEFER");
+    return !(v && std::atoi(v) == 0);
+}();
+// =2: a shadow copy steps on every advance and is compared at each real step
+const bool g_timerCheck = std::getenv("HALOGEN_EE_TIMER_DEFER") && std::atoi(std::getenv("HALOGEN_EE_TIMER_DEFER")) == 2;
+bool g_timerShadowSync = true; // the guest wrote a timer: the shadow copies the registers again
 
-    constexpr uint32_t kGifStat = 0x10003020u;
-    constexpr uint32_t kGifFqcMask = 0x1F000000u;
-    auto gifStatIt = m_ioRegisters.find(kGifStat);
-    if (gifStatIt != m_ioRegisters.end())
-        gifStatIt->second &= ~kGifFqcMask;
-
+template <class Timers>
+uint32_t stepEeTimers(Timers &timers, uint64_t eeCycles)
+{
     uint32_t interruptMask = 0u;
-    for (size_t index = 0; index < m_eeTimers.size(); ++index)
+    for (size_t index = 0; index < timers.size(); ++index)
     {
-        EeTimer &timer = m_eeTimers[index];
+        auto &timer = timers[index];
         if ((timer.mode & kEeTimerModeCue) == 0u)
         {
             continue;
@@ -651,8 +664,105 @@ uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
     return interruptMask;
 }
 
+template <class Timers>
+uint64_t eeTimerRoom(const Timers &timers) // fewest EE cycles that can reach an event
+{
+    uint64_t room = 1ull << 40;
+    for (const auto &timer : timers)
+    {
+        if ((timer.mode & kEeTimerModeCue) == 0u)
+            continue;
+        const uint32_t count = timer.count & 0xFFFFu;
+        const uint64_t d = std::min<uint64_t>(ticksUntilMatch(count, timer.compare & 0xFFFFu), 0x10000ull - count);
+        const uint64_t clockHz = kEeTimerClockHz[timer.mode & kEeTimerModeClksMask];
+        room = std::min(room, (d * kEeClockHz - timer.clockRemainder + clockHz - 1u) / clockHz);
+    }
+    return room;
+}
+template <class Timers>
+void flushEeTimers(const void *owner, Timers &timers) // before the timers are read or written
+{
+    if (g_timerOwner != owner || g_timerPend == 0u)
+        return;
+    const uint64_t n = g_timerPend;
+    g_timerPend = 0u;
+    g_timerRoom = 0u;
+    stepEeTimers(timers, n); // below the room: no event
+}
+} // namespace
+
+void PS2Memory::resetEeTimers() noexcept
+{
+    if (g_timerOwner == this)
+        g_timerPend = g_timerRoom = 0u;
+    m_eeTimers = {};
+    for (WallTimer &w : g_wallTimers)
+        w.on = false;
+}
+
+uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
+{
+    if (eeCycles == 0u)
+    {
+        return 0u;
+    }
+    try
+    {
+        m_ipu.advance(eeCycles);
+        serviceIpuDma();
+    }
+    catch (...)
+    {
+    }
+
+    constexpr uint32_t kGifStat = 0x10003020u;
+    constexpr uint32_t kGifFqcMask = 0x1F000000u;
+    auto gifStatIt = m_ioRegisters.find(kGifStat);
+    if (gifStatIt != m_ioRegisters.end())
+        gifStatIt->second &= ~kGifFqcMask;
+
+    if (g_timerDefer && (g_timerOwner == this || !g_timerOwner))
+    {
+        g_timerOwner = this;
+        static decltype(m_eeTimers) shadow; // check mode: stepped on every advance
+        uint32_t shadowMask = 0u;
+        if (g_timerCheck)
+        {
+            if (g_timerShadowSync)
+                shadow = m_eeTimers, g_timerShadowSync = false;
+            shadowMask = stepEeTimers(shadow, eeCycles);
+        }
+        if (g_timerPend + eeCycles < g_timerRoom)
+        {
+            g_timerPend += eeCycles;
+            if (shadowMask)
+                std::fprintf(stderr, "[ee-timer-check] deferred step missed interrupt mask %x\n", shadowMask);
+            return 0u;
+        }
+        eeCycles += g_timerPend;
+        g_timerPend = 0u;
+        const uint32_t mask = stepEeTimers(m_eeTimers, eeCycles);
+        g_timerRoom = eeTimerRoom(m_eeTimers);
+        if (g_timerCheck)
+        {
+            static uint64_t steps = 0, bad = 0;
+            bool same = mask == shadowMask;
+            for (size_t i = 0; i < shadow.size(); ++i)
+                same = same && shadow[i].count == m_eeTimers[i].count && shadow[i].mode == m_eeTimers[i].mode &&
+                       shadow[i].clockRemainder == m_eeTimers[i].clockRemainder;
+            bad += same ? 0u : 1u;
+            if ((!same && bad <= 8u) || (++steps & 0xFFFFu) == 0u)
+                std::fprintf(stderr, "[ee-timer-check] steps=%llu differ=%llu room=%llu\n",
+                             (unsigned long long)steps, (unsigned long long)bad, (unsigned long long)g_timerRoom);
+        }
+        return mask;
+    }
+    return stepEeTimers(m_eeTimers, eeCycles);
+}
+
 uint64_t PS2Memory::cyclesUntilNextEeTimerInterrupt() const noexcept
 {
+    flushEeTimers(this, const_cast<PS2Memory *>(this)->m_eeTimers);
     uint64_t nearest = std::numeric_limits<uint64_t>::max();
     for (const EeTimer &timer : m_eeTimers)
     {
@@ -1324,6 +1434,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
     uint32_t timerOffset = 0u;
     if (decodeEeTimerRegister(address, timerIndex, timerOffset))
     {
+        flushEeTimers(this, m_eeTimers);
+        g_timerRoom = 0u; // the write may move the next event
+        g_timerShadowSync = true;
         EeTimer &timer = m_eeTimers[timerIndex];
         switch (timerOffset)
         {
@@ -1586,7 +1699,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     // Only bounds runaway (circular) chains: a frame's display
                     // list can hold several thousand tags.
                     const int kMaxChainTags = 1 << 20;
-                    std::vector<uint8_t> chainBuf;
+                    std::vector<uint8_t> chainBuf = takeChainBuf();
                     // [tmp] r3z5c: one seq per VIF1 drain, assigned up front so the TAG/CHN/PROC
                     // lines of one transfer share it (gaps are fine: drains that queue nothing
                     // simply have no CHN/TAG lines).
@@ -2363,6 +2476,7 @@ void PS2Memory::processPendingTransfers()
             }
         }
     }
+    giveChainBufs(m_pendingGifTransfers);
     m_pendingGifTransfers.clear();
 
     const bool hadVif0 = !m_pendingVif0Transfers.empty();
@@ -2421,6 +2535,7 @@ void PS2Memory::processPendingTransfers()
             }
         }
     }
+    giveChainBufs(m_pendingVif0Transfers);
     m_pendingVif0Transfers.clear();
 
     const bool hadVif1 = !m_pendingVif1Transfers.empty();
@@ -2503,6 +2618,7 @@ void PS2Memory::processPendingTransfers()
             }
         }
     }
+    giveChainBufs(m_pendingVif1Transfers);
     m_pendingVif1Transfers.clear();
 
     if (m_gifArbiter)
@@ -2971,6 +3087,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
     uint32_t timerOffset = 0u;
     if (decodeEeTimerRegister(address, timerIndex, timerOffset))
     {
+        flushEeTimers(this, m_eeTimers);
         const EeTimer &timer = m_eeTimers[timerIndex];
         switch (timerOffset)
         {
