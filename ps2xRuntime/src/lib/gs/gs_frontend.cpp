@@ -313,6 +313,11 @@ GSDebugSnapshot GS::getDebugSnapshot() const
         snapshot.hasHostPresentationFrame = m_hasHostPresentationFrame;
     }
     snapshot.localToHostPendingBytes = transfer.localToHostPendingBytes;
+    snapshot.rgba[0] = m_curR;
+    snapshot.rgba[1] = m_curG;
+    snapshot.rgba[2] = m_curB;
+    snapshot.rgba[3] = m_curA;
+    snapshot.q = m_curQ;
     return snapshot;
 }
 

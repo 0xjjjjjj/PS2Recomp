@@ -40,6 +40,8 @@ struct GSDebugSnapshot
     bool hostPresentationUsedPreferred = false;
     bool hasHostPresentationFrame = false;
     size_t localToHostPendingBytes = 0;
+    uint8_t rgba[4] = {0x80, 0x80, 0x80, 0x80}; // RGBAQ as last written (vertex colour of the next kick)
+    float q = 1.0f;
 };
 
 enum class GSDebugEventKind : uint8_t
