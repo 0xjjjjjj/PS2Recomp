@@ -14,6 +14,74 @@
 #include <vector>
 #include <sstream>   // [tmp] r9a
 #include <iomanip>   // [tmp] r9a
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+
+// EE I/O registers (0x10000000-0x1000FFFF, word-aligned) in a flat table instead of the header's
+// unordered_map (hash lookups were ~6% of the laptop's EE time). Same semantics: operator[] makes
+// an entry (value 0), count/find see only made entries, clear drops all. Other addresses: a map.
+namespace
+{
+struct IoRegs
+{
+    struct Slot { uint32_t first = 0, second = 0; };
+    static constexpr uint32_t kBase = 0x10000000u, kSlots = 0x10000u / 4u;
+    std::unique_ptr<Slot[]> slots{new Slot[kSlots]()};
+    std::unique_ptr<uint8_t[]> made{new uint8_t[kSlots]()};
+    std::unordered_map<uint32_t, Slot> other;
+    static bool flat(uint32_t a) { return a - kBase < 0x10000u && !(a & 3u); }
+    uint32_t &operator[](uint32_t a)
+    {
+        if (!flat(a))
+        {
+            Slot &o = other[a];
+            o.first = a;
+            return o.second;
+        }
+        const uint32_t i = (a - kBase) >> 2;
+        if (!made[i]) { made[i] = 1; slots[i].first = a; slots[i].second = 0; }
+        return slots[i].second;
+    }
+    size_t count(uint32_t a) const
+    {
+        return flat(a) ? made[(a - kBase) >> 2] : other.count(a);
+    }
+    Slot *find(uint32_t a)
+    {
+        if (!flat(a))
+        {
+            auto it = other.find(a);
+            return it == other.end() ? nullptr : &it->second;
+        }
+        const uint32_t i = (a - kBase) >> 2;
+        return made[i] ? &slots[i] : nullptr;
+    }
+    Slot *end() const { return nullptr; }
+    void clear()
+    {
+        std::memset(made.get(), 0, kSlots);
+        other.clear();
+    }
+};
+
+IoRegs &ioRegsOf(const void *owner)
+{
+    static std::mutex mu;
+    static std::unordered_map<const void *, std::unique_ptr<IoRegs>> all;
+    static std::atomic<const void *> lastOwner{nullptr};
+    static std::atomic<IoRegs *> last{nullptr};
+    if (lastOwner.load(std::memory_order_acquire) == owner)
+        return *last.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lk(mu);
+    auto &r = all[owner];
+    if (!r) r.reset(new IoRegs());
+    last.store(r.get(), std::memory_order_release);
+    lastOwner.store(owner, std::memory_order_release);
+    return *r;
+}
+} // namespace
+#define m_ioRegisters (ioRegsOf(this))
 
 int eeHostClockMode(); // EeScheduler.cpp: HALOGEN_HOSTCLOCK mode (0 off)
 // Set by a game layer whose stopwatch timer is reset each frame: past 0xFFFF it holds, not wraps

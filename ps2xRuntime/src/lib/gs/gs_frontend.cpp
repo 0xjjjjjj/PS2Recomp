@@ -23,6 +23,9 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 #include <sstream>
 
 void (*g_gsSubmitTap)(const GSPrimitiveBatch &batch) = nullptr;
+// With the CPU raster off: false means the tap drops this context's prims (no batch is built)
+bool (*g_gsSubmitTapWants)(const GSContext &ctx) = nullptr;
+bool gsHostRasterOffNow(); // gs_cpu_backend.cpp
 
 namespace
 {
@@ -2121,7 +2124,16 @@ void GS::vertexKick(bool drawing)
     if (m_vtxCount < needed)
         return;
 
-    if (drawing && m_backend)
+    static const bool r3rSet = std::getenv("HALOGEN_R3R") != nullptr;
+    const GSContext &kickCtx = m_ctx[m_prim.ctxt ? 1 : 0];
+    if (drawing && m_backend && m_prim.type != GS_PRIM_SPRITE && !r3rSet && g_gsSubmitTapWants &&
+        gsHostRasterOffNow() && !g_gsSubmitTapWants(kickCtx))
+    { // nobody reads the batch: Submit drops it, the tap would too; the display-source check stays
+        if (m_hasPreferredDisplaySource && kickCtx.frame.fbp == m_preferredDisplayDestFbp)
+            m_hasPreferredDisplaySource = false;
+        recordDrawDebugEventUnlocked(needed);
+    }
+    else if (drawing && m_backend)
     {
         GSPrimitiveBatch batch = buildDrawBatch(needed);
         // [tmp] r5c item 2 A17/A19 (2026-12-23): per-frame draw-destination

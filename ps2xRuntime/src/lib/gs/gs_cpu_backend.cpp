@@ -1732,6 +1732,20 @@ bool gsRasterOff()
 }
 } // namespace
 
+// Raster off with HALOGEN_GS_SKIP_VRAM unset or 1: host-to-local uploads and CLUT loads skip the
+// CPU VRAM (only the raster reads them); readbacks then see stale VRAM, so they are counted and logged
+static bool gsSkipVram()
+{
+    static const int on = []()
+    {
+        const char *v = std::getenv("HALOGEN_GS_SKIP_VRAM");
+        return v == nullptr ? 1 : std::atoi(v);
+    }();
+    return on > 0 && gsRasterOff();
+}
+
+bool gsHostRasterOffNow() { return gsRasterOff(); } // gs_frontend.cpp: skip batches nobody reads
+
 void GSCpuBackend::SetHostRasterOff(bool off)
 {
     g_hostRasterOff.store(off, std::memory_order_relaxed);
@@ -1757,6 +1771,8 @@ void GSCpuBackend::Submit(const GSPrimitiveBatch &batch)
 
 void GSCpuBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
 {
+    if (gsSkipVram())
+        return;
     if (!m_async)
     {
         LoadClutNow(tex0, texclut);
@@ -3815,6 +3831,13 @@ void GSCpuBackend::BeginTransferNow(const GSTransferCommand &command)
     m_transferState.localToHostPendingBytes = 0u;
     m_uploadCarryBytes = 0u;
 
+    if ((command.direction == 1u || command.direction == 2u) && gsSkipVram())
+    {
+        static int shown = 0;
+        if (shown++ < 8)
+            std::cerr << "[gscpu] dir " << command.direction << " transfer while VRAM writes are skipped"
+                      << " (HALOGEN_GS_SKIP_VRAM=0 keeps them)" << std::endl;
+    }
     if (command.direction == 2u)
         PerformLocalToLocalTransfer();
     else if (command.direction == 1u)
@@ -3882,6 +3905,41 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
         return;
     if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
         return;
+    if (gsSkipVram())
+    { // raster off and a host GS draws: only the transfer cursor advances (no reader of these texels)
+        const uint8_t psm = m_transfer.bitbltbuf.dpsm;
+        const uint32_t bpp = (psm == GS_PSM_CT32 || psm == GS_PSM_Z32) ? 4u
+                             : (psm == GS_PSM_CT24 || psm == GS_PSM_Z24) ? 3u
+                             : (psm == GS_PSM_CT16 || psm == GS_PSM_CT16S || psm == GS_PSM_Z16 ||
+                                psm == GS_PSM_Z16S) ? 2u : 0u;
+        uint32_t px = 0u, carry = 0u;
+        if (bpp)
+        {
+            const uint32_t bytes = m_uploadCarryBytes + sizeBytes;
+            px = bytes / bpp;
+            carry = bytes % bpp;
+        }
+        else if (psm == GS_PSM_T8 || psm == GS_PSM_T8H)
+            px = sizeBytes;
+        else if (psm == GS_PSM_T4 || psm == GS_PSM_T4HL || psm == GS_PSM_T4HH)
+            px = sizeBytes * 2u;
+        else
+            return;
+        const uint32_t left = m_transferState.totalPixels - m_transferState.copiedPixels;
+        if (px >= left)
+        {
+            m_transferState.copiedPixels = m_transferState.totalPixels;
+            m_transferState.direction = 3u;
+            m_transferState.totalPixels = 0u;
+            m_uploadCarryBytes = 0u;
+            return;
+        }
+        m_transferState.copiedPixels += px;
+        m_uploadCarryBytes = carry;
+        m_transferState.x = m_transfer.trxpos.dsax + m_transferState.copiedPixels % m_transfer.trxreg.rrw;
+        m_transferState.y = m_transfer.trxpos.dsay + m_transferState.copiedPixels / m_transfer.trxreg.rrw;
+        return;
+    }
 
     const uint32_t dbp = m_transfer.bitbltbuf.dbp;
     const uint32_t dbw = std::max<uint32_t>(m_transfer.bitbltbuf.dbw, 1u);
