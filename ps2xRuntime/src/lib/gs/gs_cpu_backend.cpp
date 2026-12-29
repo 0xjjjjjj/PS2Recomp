@@ -1733,13 +1733,13 @@ bool gsRasterOff()
 } // namespace
 
 // Raster off with HALOGEN_GS_SKIP_VRAM unset or 1: host-to-local uploads and CLUT loads skip the
-// CPU VRAM (only the raster reads them); readbacks then see stale VRAM, so they are counted and logged
+// CPU VRAM (only the raster reads them); readbacks then see stale VRAM: they are logged
 static bool gsSkipVram()
 {
     static const int on = []()
     {
         const char *v = std::getenv("HALOGEN_GS_SKIP_VRAM"), *fl = std::getenv("HALOGEN_FPLOG");
-        if (fl && std::strstr(fl, "noskip")) // also through HALOGEN_FPLOG (winbridge passes few names)
+        if (fl && std::strstr(fl, "noskip")) // via FPLOG too (winbridge)
             return 0;
         return v == nullptr ? 1 : std::atoi(v);
     }();
@@ -3908,7 +3908,7 @@ void GSCpuBackend::UploadImageNow(const uint8_t *data, uint32_t sizeBytes)
     if (m_transfer.trxreg.rrw == 0u || m_transfer.trxreg.rrh == 0u || m_transferState.totalPixels == 0u)
         return;
     if (gsSkipVram())
-    { // raster off and a host GS draws: only the transfer cursor advances (no reader of these texels)
+    { // raster off, a host GS draws: only the transfer cursor advances (no reader)
         const uint8_t psm = m_transfer.bitbltbuf.dpsm;
         const uint32_t bpp = (psm == GS_PSM_CT32 || psm == GS_PSM_Z32) ? 4u
                              : (psm == GS_PSM_CT24 || psm == GS_PSM_Z24) ? 3u

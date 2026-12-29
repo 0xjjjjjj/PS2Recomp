@@ -120,7 +120,7 @@ void GifArbiter::submitAndDrain(GifPathId pathId, const uint8_t *data, uint32_t 
     gifLogPacket(static_cast<int>(pathId), data, sizeBytes);
     m_processFn(data, sizeBytes);
     busy = false;
-    for (size_t i = 0; i < m_queue.size(); ++i) // submitted while it ran: drain's loop runs them in order
+    for (size_t i = 0; i < m_queue.size(); ++i) // submitted while it ran: in order
     {
         auto &pkt = m_queue[i];
         if (!pkt.data.empty())
