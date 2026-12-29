@@ -4,7 +4,7 @@
 
 namespace ps2round
 {
-#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && defined(__GNUC__)
+#if (defined(__x86_64__) || defined(_M_X64)) && defined(__GNUC__) // glibc fesetround: ~2% of the EE too
     inline int get()
     {
         unsigned short cw;
