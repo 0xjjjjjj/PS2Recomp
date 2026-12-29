@@ -2154,18 +2154,20 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
       // [tmp] Env HALOGEN_VUDUMP=<file prefix> writes <prefix>_pc<XXXX>.bin (16 KB).
       // [tmp] Off by default. Remove with [tmp] logs.
         static const char *const vdump = std::getenv("HALOGEN_VUDUMP");
-        static uint32_t vseen[64];
-        static uint32_t nvseen = 0;
-        if (vdump && m_unit == Unit::VU1)
+        static uint32_t vseen[2][64]; // [tmp] per unit; VU0 files are <prefix>_vu0_pcXXXX.bin
+        static uint32_t nvseenU[2] = {0, 0};
+        const int vu = m_unit == Unit::VU1 ? 1 : 0;
+        uint32_t &nvseen = nvseenU[vu];
+        if (vdump)
         {
             bool known = false;
             for (uint32_t i = 0u; i < nvseen; ++i)
-                if (vseen[i] == dlPc) { known = true; break; }
+                if (vseen[vu][i] == dlPc) { known = true; break; }
             if (!known && nvseen < 64u)
             {
-                vseen[nvseen++] = dlPc;
+                vseen[vu][nvseen++] = dlPc;
                 char path[256];
-                std::snprintf(path, sizeof path, "%s_pc%04x.bin", vdump, dlPc);
+                std::snprintf(path, sizeof path, vu ? "%s_pc%04x.bin" : "%s_vu0_pc%04x.bin", vdump, dlPc);
                 if (FILE *f = std::fopen(path, "wb"))
                 {
                     std::fwrite(vuCode, 1, codeSize, f);
