@@ -1190,12 +1190,12 @@ namespace
         uint32_t pc = 0, top = 0, itop = 0;
         VU1State pre{};
         std::vector<uint8_t> preData, out;
-        uint32_t nativePcs[16]{};
+        uint32_t nativePcs[32]{}; // the default list is 16 long; engine draw adds 0x3ff8
         uint32_t nnative = 0;
         DlRec()
         {
-            auto parse = [](const char *e, uint32_t *dst, uint32_t &n) {
-                while (e && *e && n < 16)
+            auto parse = [](const char *e, uint32_t *dst, uint32_t &n, uint32_t cap = 16) {
+                while (e && *e && n < cap)
                 {
                     char *end = nullptr;
                     dst[n++] = static_cast<uint32_t>(std::strtoul(e, &end, 0));
@@ -1211,10 +1211,10 @@ namespace
             }
             // Default: every program with an exact native version; HALOGEN_NATIVE_VU=0 runs the interpreter.
             const char *nv = std::getenv("HALOGEN_NATIVE_VU");
-            if (!nv) nv = "0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x160,0xc0,0xb8,0x1c0";
-            if (std::strcmp(nv, "0") != 0) parse(nv, nativePcs, nnative);
+            if (!nv) nv = "0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x160,0xc0,0xb8,0x1c0,0x240,0x170,0x80,0x120,0x70,0xb0,0x1a0";
+            if (std::strcmp(nv, "0") != 0) parse(nv, nativePcs, nnative, 31);
             const char *ed = std::getenv("HALOGEN_ENGINE_DRAW"); // halogen's native mesh program (MSCAL 0x7ff)
-            if (ed && std::strcmp(ed, "replace") == 0 && nnative < 16) nativePcs[nnative++] = 0x3FF8u;
+            if (ed && std::strcmp(ed, "replace") == 0 && nnative < 32) nativePcs[nnative++] = 0x3FF8u;
         }
         bool isNative(uint32_t p) const
         {
