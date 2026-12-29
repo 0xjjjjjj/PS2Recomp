@@ -1738,7 +1738,9 @@ static bool gsSkipVram()
 {
     static const int on = []()
     {
-        const char *v = std::getenv("HALOGEN_GS_SKIP_VRAM");
+        const char *v = std::getenv("HALOGEN_GS_SKIP_VRAM"), *fl = std::getenv("HALOGEN_FPLOG");
+        if (fl && std::strstr(fl, "noskip")) // also through HALOGEN_FPLOG (winbridge passes few names)
+            return 0;
         return v == nullptr ? 1 : std::atoi(v);
     }();
     return on > 0 && gsRasterOff();

@@ -139,7 +139,11 @@ namespace
         bool wrapped = false;
     };
 
+#ifdef _WIN32 // mingw thread_local is emulated (pthread_getspecific per lookup); diagnostics only
+    DispatchHistory g_dispatchHistory;
+#else
     thread_local DispatchHistory g_dispatchHistory;
+#endif
 
     bool computeFileCrc32(const std::string &path, uint32_t &crcOut)
     {

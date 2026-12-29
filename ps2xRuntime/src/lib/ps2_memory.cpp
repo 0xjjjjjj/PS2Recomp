@@ -65,20 +65,25 @@ struct IoRegs
     }
 };
 
-IoRegs &ioRegsOf(const void *owner)
+std::atomic<const void *> g_ioOwner{nullptr}; // namespace scope: no static-init guard per access
+std::atomic<IoRegs *> g_ioLast{nullptr};
+IoRegs &ioRegsSlow(const void *owner)
 {
     static std::mutex mu;
     static std::unordered_map<const void *, std::unique_ptr<IoRegs>> all;
-    static std::atomic<const void *> lastOwner{nullptr};
-    static std::atomic<IoRegs *> last{nullptr};
-    if (lastOwner.load(std::memory_order_acquire) == owner)
-        return *last.load(std::memory_order_acquire);
     std::lock_guard<std::mutex> lk(mu);
     auto &r = all[owner];
     if (!r) r.reset(new IoRegs());
-    last.store(r.get(), std::memory_order_release);
-    lastOwner.store(owner, std::memory_order_release);
+    g_ioOwner.store(nullptr, std::memory_order_release);
+    g_ioLast.store(r.get(), std::memory_order_release);
+    g_ioOwner.store(owner, std::memory_order_release);
     return *r;
+}
+inline IoRegs &ioRegsOf(const void *owner)
+{
+    if (g_ioOwner.load(std::memory_order_acquire) == owner)
+        return *g_ioLast.load(std::memory_order_acquire);
+    return ioRegsSlow(owner);
 }
 } // namespace
 #define m_ioRegisters (ioRegsOf(this))
