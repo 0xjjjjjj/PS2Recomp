@@ -21,9 +21,48 @@ void (*g_eeVblankHostHook)(uint64_t vsyncTick) = nullptr;
 std::atomic<uint64_t> g_eeIdleNs{0};
 // Host-clock vblank period in ns, set by a host that measured its display (0: 16667 us)
 std::atomic<int64_t> g_eeHostVblankPeriodNs{0};
+// Host-clock probes (FPLOG ftdist reads them): vblank fire past its deadline, pacing-wait oversleep
+std::atomic<uint64_t> g_eeVblankLateNs{0}, g_eeVblankLateMaxNs{0}, g_eeVblankCount{0};
+std::atomic<uint64_t> g_eePaceOverNs{0}, g_eePaceOverMaxNs{0}, g_eePaceWaits{0};
+
+namespace ps2host
+{
+void sleepPrecise(std::chrono::nanoseconds d); // HostWait.cpp
+}
 
 namespace
 {
+    void maxInto(std::atomic<uint64_t> &m, uint64_t v)
+    {
+        uint64_t cur = m.load(std::memory_order_relaxed);
+        while (v > cur && !m.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
+    }
+
+    // Timed wait on the event cv. Windows: mingw's timed waits go through the coarse system clock
+    // and wake up to 15.6 ms late (late vblanks), so wait in short precise sleeps instead.
+    template <class Pred>
+    bool waitEventsUntil(std::condition_variable &cv, std::unique_lock<std::mutex> &lock,
+                         std::chrono::steady_clock::time_point deadline, Pred pred)
+    {
+#ifdef _WIN32
+        if (deadline == std::chrono::steady_clock::time_point::max())
+        {
+            cv.wait(lock, pred);
+            return true;
+        }
+        for (;;)
+        {
+            if (pred()) return true;
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) return false;
+            lock.unlock();
+            ps2host::sleepPrecise(std::min<std::chrono::nanoseconds>(deadline - now, std::chrono::microseconds(500)));
+            lock.lock();
+        }
+#else
+        return cv.wait_until(lock, deadline, pred);
+#endif
+    }
     struct EeIdleTimer // adds its lifetime to g_eeIdleNs
     {
         std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
@@ -2239,7 +2278,7 @@ void EeScheduler::processDueDeadlines()
                     if (!anyDue && pacingDeadline != std::chrono::steady_clock::time_point{})
                     {
                         EeIdleTimer idle;
-                        m_eventCv.wait_until(lock, pacingDeadline, [this]()
+                        waitEventsUntil(m_eventCv, lock, pacingDeadline, [this]()
                                              { return !m_events.empty() ||
                                                       m_stopRequested.load(std::memory_order_acquire); });
                         if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
@@ -2248,6 +2287,10 @@ void EeScheduler::processDueDeadlines()
                             return;
                         }
                         now = std::chrono::steady_clock::now();
+                        const uint64_t over = now > pacingDeadline ? uint64_t((now - pacingDeadline).count()) : 0u;
+                        g_eePaceOverNs.fetch_add(over, std::memory_order_relaxed);
+                        g_eePaceWaits.fetch_add(1, std::memory_order_relaxed);
+                        maxInto(g_eePaceOverMaxNs, over);
                     }
                     auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(), isDue);
                     due.insert(due.end(), std::make_move_iterator(m_deadlines.begin()),
@@ -2308,7 +2351,7 @@ void EeScheduler::processDueDeadlines()
             if (pacingDeadline != std::chrono::steady_clock::time_point{} && now < pacingDeadline)
             {
                 EeIdleTimer idle;
-                m_eventCv.wait_until(lock, pacingDeadline, [this]()
+                waitEventsUntil(m_eventCv, lock, pacingDeadline, [this]()
                                      { return !m_events.empty() ||
                                               m_stopRequested.load(std::memory_order_acquire); });
                 if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
@@ -2408,6 +2451,15 @@ void EeScheduler::processDueDeadlines()
                                                                 : std::chrono::microseconds(kVBlankPeriod);
                     const auto hostBase =
                         (now - scheduled.hostDeadline > maxLate) ? now : scheduled.hostDeadline;
+                    if (eeHostClockMode() != 0)
+                    {
+                        const uint64_t late = now > scheduled.hostDeadline
+                                                  ? uint64_t((now - scheduled.hostDeadline).count())
+                                                  : 0u;
+                        g_eeVblankLateNs.fetch_add(late, std::memory_order_relaxed);
+                        g_eeVblankCount.fetch_add(1, std::memory_order_relaxed);
+                        maxInto(g_eeVblankLateMaxNs, late);
+                    }
                     scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                                   hostBase + kVBlankDuration,
                                   EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
@@ -2674,7 +2726,7 @@ void EeScheduler::waitForEvent()
     }
 
     const auto r3mStart = std::chrono::steady_clock::now();
-    const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
+    const bool signaled = waitEventsUntil(m_eventCv, lock, hostDeadline, [this]()
                                                { return !m_events.empty() ||
                                                         m_stopRequested.load(std::memory_order_acquire); });
     g_eeIdleNs.fetch_add(uint64_t((std::chrono::steady_clock::now() - r3mStart).count()),
