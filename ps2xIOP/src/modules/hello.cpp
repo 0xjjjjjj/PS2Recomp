@@ -1,4 +1,5 @@
 #include "module_factories.h"
+#include "ps2x/iop/hello_hook.h"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,19 @@
 #include <map>
 
 // Native HELLO.IRX stream driver (SID 0x163a5); protocol per Open-Champions drivers.cpp:193-236,335-356.
+namespace ps2x::iop
+{
+    namespace
+    {
+        HelloHook g_helloHook = nullptr;
+    }
+
+    void setHelloHook(HelloHook hook)
+    {
+        g_helloHook = hook;
+    }
+}
+
 namespace ps2x::iop::detail
 {
     namespace
@@ -56,7 +70,10 @@ namespace ps2x::iop::detail
                 std::array<uint32_t, 4> w{};
                 if (request.send.address != 0u && request.send.size != 0u)
                     (void)m_host.readGuest(request.send.address, w.data(), std::min<size_t>(request.send.size, 16u));
-                command(request.function, w);
+                if (g_helloHook)
+                    g_helloHook(request.function, w.data(), m_status.data());
+                else
+                    command(request.function, w);
                 ++m_calls[request.function];
                 if (m_log && (++m_total % 4096u) == 0u)
                     dumpStats();
