@@ -25,6 +25,9 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 void (*g_gsSubmitTap)(const GSPrimitiveBatch &batch) = nullptr;
 // With the CPU raster off: false means the tap drops this context's prims (no batch is built)
 bool (*g_gsSubmitTapWants)(const GSContext &ctx) = nullptr;
+// Local-to-local transfers (TRXDIR=2) at the TRXDIR write, in GS order with the submit tap
+void (*g_gsCopyTap)(const GSBitBltBuf &buf, const GSTrxPos &pos, const GSTrxReg &reg) = nullptr;
+int g_gsGifPath = 0; // GIF path (1-3) of the packet being processed, set by the arbiter (0: direct)
 bool gsHostRasterOffNow(); // gs_cpu_backend.cpp
 
 namespace
@@ -1999,6 +2002,8 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     case GS_REG_TRXDIR:
     {
         m_trxdir = static_cast<uint32_t>(value & 0x3);
+        if (m_trxdir == 2u && g_gsCopyTap)
+            g_gsCopyTap(m_bitbltbuf, m_trxpos, m_trxreg);
 
         // [tmp] round-2 item 1 (resumed): the scene is drawn into ctx frame
         // page 0 (fbw 20 = 1280 px) while DISPFB2 points at a 640-px surface

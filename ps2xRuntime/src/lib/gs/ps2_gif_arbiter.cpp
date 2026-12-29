@@ -5,6 +5,7 @@
 #include <cstring>
 
 extern int g_vifLogFrame;
+extern int g_gsGifPath; // gs_frontend.cpp: the path of the packet the GS is processing
 namespace
 { // [tmp] HALOGEN_GIFLOG=file (HALOGEN_GIFLOG_FROM=frame): one line per packet the GS processes
     FILE *gifLog()
@@ -97,6 +98,7 @@ void GifArbiter::drain()
         if (!pkt.data.empty())
         {
             gifLogPacket(static_cast<int>(pkt.pathId), pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
+            g_gsGifPath = static_cast<int>(pkt.pathId);
             m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
         }
     }
@@ -118,6 +120,7 @@ void GifArbiter::submitAndDrain(GifPathId pathId, const uint8_t *data, uint32_t 
     // One packet: drain's sort is a no-op, so process it in place (the copy was ~3% of the EE)
     busy = true;
     gifLogPacket(static_cast<int>(pathId), data, sizeBytes);
+    g_gsGifPath = static_cast<int>(pathId);
     m_processFn(data, sizeBytes);
     busy = false;
     for (size_t i = 0; i < m_queue.size(); ++i) // submitted while it ran: in order
@@ -126,6 +129,7 @@ void GifArbiter::submitAndDrain(GifPathId pathId, const uint8_t *data, uint32_t 
         if (!pkt.data.empty())
         {
             gifLogPacket(static_cast<int>(pkt.pathId), pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
+            g_gsGifPath = static_cast<int>(pkt.pathId);
             m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
         }
     }
