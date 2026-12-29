@@ -1,6 +1,7 @@
 #include "runtime/ps2_ipu.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -1090,8 +1091,11 @@ void Ps2Ipu::inverseDct(const int16_t *coefficients, uint8_t *destination, int s
     }
 }
 
+std::atomic<uint64_t> g_ipuMacroblocks{0}; // halogen: hosts see a PSS movie playing (picture switch off)
+
 void Ps2Ipu::emitMacroblock(const uint8_t *luma, const uint8_t *cb, const uint8_t *cr, bool rgb16, bool dither)
 {
+    g_ipuMacroblocks.fetch_add(1, std::memory_order_relaxed);
     static constexpr int kDither[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
     uint8_t pixels[1024];
     uint8_t *out = pixels;
