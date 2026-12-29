@@ -106,6 +106,35 @@ void GifArbiter::drain()
     m_queue.clear();
 }
 
+void GifArbiter::submitAndDrain(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl)
+{
+    static bool busy = false; // a packet is being processed: nested submits take the queue
+    if (busy || !m_queue.empty() || !data || sizeBytes < 16 || !m_processFn)
+    {
+        submit(pathId, data, sizeBytes, path2DirectHl);
+        drain();
+        return;
+    }
+    // One packet: drain's sort is a no-op, so process it in place (the copy was ~3% of the EE)
+    busy = true;
+    gifLogPacket(static_cast<int>(pathId), data, sizeBytes);
+    m_processFn(data, sizeBytes);
+    busy = false;
+    for (size_t i = 0; i < m_queue.size(); ++i) // submitted while it ran: drain's loop runs them in order
+    {
+        auto &pkt = m_queue[i];
+        if (!pkt.data.empty())
+        {
+            gifLogPacket(static_cast<int>(pkt.pathId), pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
+            m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
+        }
+    }
+    for (auto &pkt : m_queue)
+        if (t_spare.size() < 64 && pkt.data.capacity() && pkt.data.capacity() <= (1u << 20))
+            t_spare.push_back(std::move(pkt.data));
+    m_queue.clear();
+}
+
 uint8_t GifArbiter::pathPriority(GifPathId id)
 {
     return static_cast<uint8_t>(id);
