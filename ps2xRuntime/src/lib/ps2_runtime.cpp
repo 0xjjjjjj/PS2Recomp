@@ -2012,7 +2012,7 @@ void PS2Runtime::SignalException(R5900Context *ctx, PS2Exception exception)
                        exception == EXCEPTION_TLB_REFILL);
 }
 
-// Native VU0 micro programs (halogen src/native/vu_world.cpp), weak so other builds link without them.
+// Native VU0 programs (halogen src/native/vu_world.cpp), weak: other builds link without them.
 bool HalogenNativeVu0(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, const uint8_t *code)
     __attribute__((weak));
 
