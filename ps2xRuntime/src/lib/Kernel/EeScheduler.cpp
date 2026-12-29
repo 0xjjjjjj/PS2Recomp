@@ -2205,14 +2205,18 @@ void EeScheduler::processPendingEvents()
             dispatchIrq(false, 9u + timer);
         }
     }
-    std::deque<EeEvent> pending;
     {
-        std::lock_guard lock(m_eventMutex);
-        pending.swap(m_events);
-    }
-    for (const EeEvent &event : pending)
-    {
-        processEvent(event);
+        std::unique_lock lock(m_eventMutex);
+        if (!m_events.empty()) // a std::deque allocates when constructed: build one only for events
+        {
+            std::deque<EeEvent> pending;
+            pending.swap(m_events);
+            lock.unlock();
+            for (const EeEvent &event : pending)
+            {
+                processEvent(event);
+            }
+        }
     }
 
     {
