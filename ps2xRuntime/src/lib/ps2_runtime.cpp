@@ -2012,6 +2012,10 @@ void PS2Runtime::SignalException(R5900Context *ctx, PS2Exception exception)
                        exception == EXCEPTION_TLB_REFILL);
 }
 
+// Native VU0 micro programs (halogen src/native/vu_world.cpp), weak so other builds link without them.
+bool HalogenNativeVu0(uint32_t startPC, VU1State &st, uint8_t *data, uint32_t dataSize, const uint8_t *code)
+    __attribute__((weak));
+
 void PS2Runtime::executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address)
 {
     (void)rdram;
@@ -2026,12 +2030,74 @@ void PS2Runtime::executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint3
         return;
     }
 
+    // Native VU0 programs (halogen HalogenNativeVu0): HALOGEN_NATIVE_VU0=0 turns them off and
+    // HALOGEN_NATIVE_VU0_CHECK=1 runs both and compares registers, flags and VU0 memory.
+    static const bool vu0Native = [] {
+        const char *e = std::getenv("HALOGEN_NATIVE_VU0");
+        return HalogenNativeVu0 && !(e && std::strcmp(e, "0") == 0);
+    }();
+    static const bool vu0Check = vu0Native && std::getenv("HALOGEN_NATIVE_VU0_CHECK") != nullptr;
+    if (vu0Native && !vu0Check)
+    {
+        VU1State st;
+        copyVu0ContextToState(ctx, st);
+        st.pc = startPC;
+        if (HalogenNativeVu0(startPC, st, vu0Data, PS2_VU0_DATA_SIZE, vu0Code))
+        {
+            copyVu0StateToContext(st, ctx);
+            return;
+        }
+    }
+    VU1State nst;
+    std::vector<uint8_t> nd;
+    bool handled = false;
+    if (vu0Check)
+    {
+        copyVu0ContextToState(ctx, nst);
+        nst.pc = startPC;
+        nd.assign(vu0Data, vu0Data + PS2_VU0_DATA_SIZE);
+        handled = HalogenNativeVu0(startPC, nst, nd.data(), PS2_VU0_DATA_SIZE, vu0Code);
+    }
+
     m_vu0.reset();
     copyVu0ContextToState(ctx, m_vu0.state());
     m_vu0.execute(vu0Code, PS2_VU0_CODE_SIZE,
                   vu0Data, PS2_VU0_DATA_SIZE,
                   m_gs, &m_memory,
                   startPC, 0u, ctx->vu0_itop, 4096);
+    if (vu0Check)
+    {
+        static unsigned long long calls = 0, bad = 0, fall = 0;
+        const VU1State &is = m_vu0.state();
+        ++calls;
+        if (!handled)
+            ++fall;
+        else
+        {
+            const bool mem = std::memcmp(nd.data(), vu0Data, PS2_VU0_DATA_SIZE) == 0;
+            const bool vf = std::memcmp(nst.vf[1], is.vf[1], 16 * 31) == 0;
+            const bool vi = std::memcmp(&nst.vi[1], &is.vi[1], 4 * 15) == 0;
+            const bool regs = std::memcmp(nst.acc, is.acc, 16) == 0 && std::memcmp(&nst.q, &is.q, 4) == 0 &&
+                              std::memcmp(&nst.p, &is.p, 4) == 0 && std::memcmp(&nst.i, &is.i, 4) == 0 &&
+                              nst.r == is.r;
+            const bool flags = nst.mac == is.mac && nst.status == is.status && nst.clip == is.clip;
+            if (!(mem && vf && vi && regs && flags && nst.pc == is.pc))
+            {
+                ++bad;
+                if (bad <= 16)
+                {
+                    int firstVf = -1;
+                    for (int r = 1; r < 32 && firstVf < 0; ++r)
+                        if (std::memcmp(nst.vf[r], is.vf[r], 16) != 0) firstVf = r;
+                    std::fprintf(stderr, "[vu0-check] MISMATCH pc=0x%x mem=%d vf=%d(first vf%d) vi=%d regs=%d "
+                                 "mac=%x/%x st=%x/%x clip=%x/%x pc=%x/%x\n", startPC, mem, vf, firstVf, vi, regs,
+                                 nst.mac, is.mac, nst.status, is.status, nst.clip, is.clip, nst.pc, is.pc);
+                }
+            }
+        }
+        if ((calls & 0xFFFFu) == 0u)
+            std::fprintf(stderr, "[vu0-check] calls=%llu fallbacks=%llu mismatches=%llu\n", calls, fall, bad);
+    }
     copyVu0StateToContext(m_vu0.state(), ctx);
 }
 
