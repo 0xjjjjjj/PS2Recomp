@@ -24,6 +24,8 @@ std::atomic<int64_t> g_eeHostVblankPeriodNs{0};
 // Host-clock probes (FPLOG ftdist reads them): vblank fire past its deadline, pacing-wait oversleep
 std::atomic<uint64_t> g_eeVblankLateNs{0}, g_eeVblankLateMaxNs{0}, g_eeVblankCount{0};
 std::atomic<uint64_t> g_eePaceOverNs{0}, g_eePaceOverMaxNs{0}, g_eePaceWaits{0};
+// Host-clock mode: steady_clock ns of the next vblank's deadline (the window host phase-locks it)
+std::atomic<int64_t> g_eeVblankNextNs{0};
 
 namespace ps2host
 {
@@ -2477,6 +2479,10 @@ void EeScheduler::processDueDeadlines()
                     scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
                                   hostBase + period,
                                   EeEvent{EeEventType::VBlankStart, 0, 0});
+                    if (eeHostClockMode() != 0)
+                        g_eeVblankNextNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                   (hostBase + period).time_since_epoch()).count(),
+                                               std::memory_order_relaxed);
                 }
             }
             processEvent(scheduled.event);
