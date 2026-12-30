@@ -44,8 +44,10 @@ constexpr uint64_t kRing = 1024; // kicks in flight: the EE waits past this, so 
 Item g_ring[kRing];              // single producer (EE), single consumer (worker)
 alignas(64) std::atomic<uint64_t> g_queuedBytes{0};
 alignas(64) std::atomic<bool> g_sleeping{false}, g_eeWaiting{false};
-std::mutex g_mu; // only for the condition variables (an OS wait after a bounded spin)
-std::condition_variable g_cvWork, g_cvDone;
+// Only for the condition variables (an OS wait after a bounded spin). Never destroyed: the
+// worker still waits on them while exit() runs static destructors (that hung at exit).
+std::mutex &g_mu = *new std::mutex;
+std::condition_variable &g_cvWork = *new std::condition_variable, &g_cvDone = *new std::condition_variable;
 std::atomic<uint64_t> g_workerTid{0};
 RunFn g_run = nullptr;
 FbrstFn g_fbrstFn = nullptr;
