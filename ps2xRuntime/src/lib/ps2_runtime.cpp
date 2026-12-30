@@ -4,6 +4,7 @@
 #include "ps2_syscalls.h"
 #include "game_overrides.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/ps2_fpenv.h"
 #include "runtime/ps2_vu1_thread.h"
 #include "runtime/gs/gs_frontend.h"
 #include "runtime/gs/gs_cpu_backend.h"
@@ -3145,6 +3146,7 @@ void PS2Runtime::run()
     std::thread gameThread([&]()
                            {
         ThreadNaming::SetCurrentThreadName("GameThread");
+        ps2fpenv::threadStart("ee");
         try
         {
             m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);

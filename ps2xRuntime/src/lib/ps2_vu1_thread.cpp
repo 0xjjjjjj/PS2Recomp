@@ -16,6 +16,7 @@
 #include <immintrin.h>
 #endif
 #include "runtime/ps2_round.h"
+#include "runtime/ps2_fpenv.h"
 
 namespace vu1thread
 {
@@ -113,6 +114,7 @@ inline void pause()
 
 void loop()
 {
+    ps2fpenv::threadStart("vu1");
     g_workerTid.store(tid(), std::memory_order_release);
     uint32_t curMx = 0;
     uint16_t curCw = 0;
