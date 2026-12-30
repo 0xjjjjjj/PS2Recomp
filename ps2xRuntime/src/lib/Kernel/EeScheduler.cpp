@@ -1,4 +1,3 @@
-#include "runtime/ps2_vu1_thread.h"
 #include "runtime/ee_scheduler.h"
 
 #include "ps2_log.h"
@@ -2540,10 +2539,7 @@ void EeScheduler::processEvent(const EeEvent &event)
         g_hostClockVblanks = m_vsyncTick;
         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
         if (g_eeVblankHostHook != nullptr)
-        {
-            vu1thread::sync(vu1thread::SyncVblank); // the host reads the GS while the guest waits
             g_eeVblankHostHook(m_vsyncTick); // det mode: host captures/inputs at a guest-fixed point
-        }
         if ((m_vsyncTick & 1u) != 0u)
         {
             m_runtime.memory().gs().csr.fetch_or(0x2000ull, std::memory_order_acq_rel);

@@ -24,7 +24,7 @@ void recycleBufs(Item &item);
 namespace vu1thread
 {
 std::atomic<uint64_t> g_stat[kStats];
-std::atomic<uint64_t> g_waitNs{0};
+std::atomic<uint64_t> g_waitNs{0}, g_workNs{0}; // EE waits; worker time in items
 std::atomic<uint64_t> g_waitBy[kStats], g_waitNsBy[kStats];
 alignas(64) std::atomic<uint64_t> g_posted{0}; // ring write index (EE), its own cache line
 alignas(64) std::atomic<uint64_t> g_done{0};   // ring read index (worker)
@@ -134,7 +134,12 @@ void loop()
             curCw = it.fpucw;
         }
         g_curFbrst = it.fbrst;
+        const auto w0 = g_statsOn ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         g_run(g_user, it);
+        if (g_statsOn)
+            g_workNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                   std::chrono::steady_clock::now() - w0).count()),
+                               std::memory_order_relaxed);
         recycleBufs(it);
         g_done.store(++done, std::memory_order_seq_cst);
         if (g_eeWaiting.load(std::memory_order_seq_cst))
@@ -341,8 +346,8 @@ void report(int frame)
         "stub", "frameEnd", "vblank", "mesh", "slots", "gsEntry", "host", "other", "waited",
         "sig0", "sig1", "sig2", "sig3", "fin0", "fin1", "fin2", "fin3", "lbl0", "lbl1", "lbl2", "lbl3",
         "finIrq", "finLate", "mskp3", "p3held", "inline", "postCsr", "gsDisplayWr"};
-    std::fprintf(stderr, "[vu1thread] f=%d waitMs=%.1f finCredit=%lld", frame, g_waitNs.load() / 1e6,
-                 static_cast<long long>(g_finishCredit.load()));
+    std::fprintf(stderr, "[vu1thread] f=%d waitMs=%.1f workMs=%.1f finCredit=%lld", frame, g_waitNs.load() / 1e6,
+                 g_workNs.load() / 1e6, static_cast<long long>(g_finishCredit.load()));
     for (int i = 0; i < kStats; ++i)
         if (const uint64_t v = g_stat[i].load(std::memory_order_relaxed))
             std::fprintf(stderr, " %s=%llu", names[i], static_cast<unsigned long long>(v));
