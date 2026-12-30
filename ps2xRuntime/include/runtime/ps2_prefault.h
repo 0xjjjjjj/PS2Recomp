@@ -8,6 +8,6 @@ namespace ps2prefault
     uint64_t pageFaults(uint64_t *major = nullptr);
     // HALOGEN_PREFAULT=1: read one byte per 4 KB page of the main module's executable sections
     void runIfEnabled();
-    // FPLOG token bignew: operator new calls >= 256 KB since the last call; top > 0 adds call sites
+    // FPLOG token bignew (built with -DPS2X_BIGNEW=ON): operator new >= 256 KB since the last call
     void reportBigNew(const char *label, int top);
 }

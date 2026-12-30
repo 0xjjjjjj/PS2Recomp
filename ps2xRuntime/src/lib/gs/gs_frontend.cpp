@@ -23,6 +23,7 @@ __attribute__((weak)) int g_vifLogFrame = 0;
 #include <iostream>
 #include <sstream>
 
+void gsPresentSpareGive(std::vector<uint8_t> &v); // gs_cpu_backend.cpp: a buffer for the next Present
 void (*g_gsSubmitTap)(const GSPrimitiveBatch &batch) = nullptr;
 // With the CPU raster off: false means the tap drops this context's prims (no batch is built)
 bool (*g_gsSubmitTapWants)(const GSContext &ctx) = nullptr;
@@ -626,7 +627,8 @@ void GS::latchHostPresentationFrame()
     const bool usedPreferred = frame.usedPreferred;
     {
         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
-        m_hostPresentationFrame = std::move(frame.pixels);
+        m_hostPresentationFrame.swap(frame.pixels);
+        gsPresentSpareGive(frame.pixels); // the next Present reuses its pages
         m_hostPresentationRight = std::move(frame.rightPixels); // [tmp] item 7 A12
         m_hostPresentationRightWidth = frame.rightWidth;        // [tmp] item 7 A12
         m_hostPresentationRightHeight = frame.rightHeight;      // [tmp] item 7 A12

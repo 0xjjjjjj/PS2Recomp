@@ -4390,6 +4390,25 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
     return true;
 }
 
+namespace
+{
+    std::mutex g_presentSpareMu;
+    std::vector<uint8_t> g_presentSpare; // the replaced presentation frame's buffer (gs_frontend.cpp)
+}
+
+void gsPresentSpareGive(std::vector<uint8_t> &v)
+{
+    std::lock_guard<std::mutex> lk(g_presentSpareMu);
+    if (v.capacity() > g_presentSpare.capacity()) g_presentSpare.swap(v);
+}
+
+void gsPresentSpareTake(std::vector<uint8_t> &v)
+{
+    std::lock_guard<std::mutex> lk(g_presentSpareMu);
+    if (g_presentSpare.capacity() > v.capacity()) g_presentSpare.swap(v);
+    v.clear();
+}
+
 PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
 {
     // Snapshot local memory under the backend lock, then perform the expensive
@@ -4447,6 +4466,7 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
 PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationRequest &request)
 {
     PresentationFrame result{};
+    gsPresentSpareTake(result.pixels); // every path below clears or assigns it
     const GSPmodeState pmode = decodePmode(request.pmode);
     const GSSmode2State smode2 = decodeSMode2(request.smode2);
     // In interlaced field mode (SMODE2 INT=1, FFMD=0) each field reads alternate lines of the same

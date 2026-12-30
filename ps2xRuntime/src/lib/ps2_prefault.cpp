@@ -33,6 +33,9 @@ namespace
 
     bool bigOn()
     {
+#ifndef PS2X_BIGNEW
+        return false; // the counting operator new is only built with -DPS2X_BIGNEW=ON
+#endif
         int v = g_bigOn.load(std::memory_order_relaxed);
         if (v < 0)
         {
@@ -43,7 +46,7 @@ namespace
         return v != 0;
     }
 
-    __attribute__((noinline)) void noteBig(size_t n, uintptr_t ra)
+    [[maybe_unused]] __attribute__((noinline)) void noteBig(size_t n, uintptr_t ra)
     {
         g_bigN.fetch_add(1, std::memory_order_relaxed);
         g_bigBytes.fetch_add(n, std::memory_order_relaxed);
@@ -62,6 +65,7 @@ namespace
     }
 }
 
+#ifdef PS2X_BIGNEW
 void *operator new(size_t n)
 {
     void *p = std::malloc(n ? n : 1);
@@ -71,6 +75,7 @@ void *operator new(size_t n)
 }
 void operator delete(void *p) noexcept { std::free(p); }
 void operator delete(void *p, size_t) noexcept { std::free(p); }
+#endif
 
 namespace ps2prefault
 {
@@ -176,6 +181,13 @@ void runIfEnabled()
 }
 void reportBigNew(const char *label, int top)
 {
+#ifndef PS2X_BIGNEW
+    static bool told = false;
+    const char *f = std::getenv("HALOGEN_FPLOG");
+    if (!told && f && std::strstr(f, "bignew"))
+        std::fprintf(stderr, "[bignew] not built in (configure with -DPS2X_BIGNEW=ON)\n");
+    told = true;
+#endif
     if (!bigOn()) return;
     static uint64_t lastN = 0, lastB = 0;
     const uint64_t n = g_bigN.load(std::memory_order_relaxed), b = g_bigBytes.load(std::memory_order_relaxed);
