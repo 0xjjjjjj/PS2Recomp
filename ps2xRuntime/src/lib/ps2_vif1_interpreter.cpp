@@ -127,7 +127,8 @@ namespace
 }
 
 // The sizing walk of processVIF1Data below without its effects: FINISH writes in DIRECT payloads
-uint32_t vu1thread::vif1PredictFinish(const uint8_t *data, uint32_t sizeBytes, uint32_t &cycle, uint32_t &pendImg)
+uint32_t vu1thread::vif1PredictFinish(const uint8_t *data, uint32_t sizeBytes, uint32_t &cycle, uint32_t &pendImg,
+                                      uint32_t *signals)
 {
     uint32_t found = 0, pos = 0;
     while (pos + 4 <= sizeBytes)
@@ -178,7 +179,7 @@ uint32_t vu1thread::vif1PredictFinish(const uint8_t *data, uint32_t sizeBytes, u
                 qwCount = availableQw;
             if (qwCount > 0)
             {
-                found += scanFinish(data + pos, qwCount * 16u);
+                found += scanFinish(data + pos, qwCount * 16u, signals);
                 if (const uint32_t p = pendingGifImageQwc(data + pos, qwCount * 16u))
                     pendImg = p;
             }

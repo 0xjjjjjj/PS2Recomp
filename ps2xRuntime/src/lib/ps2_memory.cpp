@@ -960,6 +960,22 @@ int32_t PS2Memory::tlbProbe(uint32_t vpn) const
 
 namespace
 {
+// CSR SIGNAL/FINISH as the EE would see them inline: set at the post that writes them (predicted
+// from the bytes), cleared by the EE's own write; real CSR whenever the worker is idle
+uint32_t g_csrShadow = 0;
+uint64_t eeCsr(GSRegisters &gs)
+{
+    const uint64_t v = gs.csr.load();
+    if (vu1thread::onWorker())
+        return v;
+    if (vu1thread::idle())
+    {
+        g_csrShadow = static_cast<uint32_t>(v & 3u);
+        return v;
+    }
+    return (v & ~3ull) | g_csrShadow;
+}
+
 // EE write to a GS privileged register with the VU1 thread busy; true: done here. The worker
 // reads IMR and SIGLBLID (wait for those) and sets CSR SIGNAL/FINISH: a CSR write merges its
 // other bits now and posts its write-one-to-clear, so it runs after the kicks before it.
@@ -982,6 +998,7 @@ bool postGsPrivWrite(GSRegisters &gs, uint32_t address, uint64_t value, uint8_t 
         writeCsrFull(gs.csr, value & ~3ull);
     else
         writeCsrHalf(gs.csr, address & 7u, static_cast<uint32_t>(low ? (value & ~3ull) : value));
+    g_csrShadow &= ~static_cast<uint32_t>(clear);
     if (clear)
     {
         vu1thread::count(vu1thread::PostCsr);
@@ -1070,14 +1087,15 @@ uint32_t PS2Memory::read32(uint32_t address)
 
     if (isGsPrivReg(address))
     {
-        vu1thread::sync(vu1thread::SyncGsPrivRead);
         uint32_t off = address & 7;
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
         {
-            uint64_t val = gs_regs.csr.load();
+            vu1thread::count(vu1thread::SyncGsPrivRead);
+            uint64_t val = eeCsr(gs_regs);
             return (uint32_t)(val >> (off * 8));
         }
+        vu1thread::sync(vu1thread::SyncGsPrivRead);
         uint64_t *reg = gsRegPtr(gs_regs, address);
         if (!reg)
             return 0;
@@ -1119,12 +1137,13 @@ uint64_t PS2Memory::read64(uint32_t address)
 
     if (isGsPrivReg(address))
     {
-        vu1thread::sync(vu1thread::SyncGsPrivRead);
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
         {
-            return gs_regs.csr.load();
+            vu1thread::count(vu1thread::SyncGsPrivRead);
+            return eeCsr(gs_regs);
         }
+        vu1thread::sync(vu1thread::SyncGsPrivRead);
         uint64_t *reg = gsRegPtr(gs_regs, address);
         return reg ? *reg : 0;
     }
@@ -2764,12 +2783,16 @@ void PS2Memory::processPendingTransfersImpl(bool fromKick)
         // The EE sees FINISH interrupts at the kick, as inline: walk the bytes for them here
         static uint32_t shadowCycle = 0, shadowImg = 0; // VIF1 state at the end of the last post
         if (vu1thread::idle())
+        {
             shadowCycle = vif1_regs.cycle, shadowImg = m_vif1PendingPath2ImageQwc;
-        uint32_t fin = 0;
+            g_csrShadow = static_cast<uint32_t>(gs_regs.csr.load() & 3u);
+        }
+        uint32_t fin = 0, sig = 0;
         for (const auto &b : item.gif)
-            fin += vu1thread::scanFinish(b.data(), b.size());
+            fin += vu1thread::scanFinish(b.data(), b.size(), &sig);
         for (const auto &b : item.vif1)
-            fin += vu1thread::vif1PredictFinish(b.data(), static_cast<uint32_t>(b.size()), shadowCycle, shadowImg);
+            fin += vu1thread::vif1PredictFinish(b.data(), static_cast<uint32_t>(b.size()), shadowCycle, shadowImg, &sig);
+        g_csrShadow |= (fin ? 2u : 0u) | (sig ? 1u : 0u);
         if ((gs_regs.imr & (1ull << 9)) == 0u) // FINISHMSK clear: the GS interrupts
             vu1thread::predictFinish(fin);
         vu1thread::post(std::move(item));
@@ -3266,13 +3289,13 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
     {
         // NB: unreachable from read8/16/32/64 today, same reasoning as the write
         // path above; kept correct for direct callers.
-        vu1thread::sync(vu1thread::SyncGsPrivRead);
         const uint32_t off = address & 7u;
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
         {
-            return static_cast<uint32_t>((gs_regs.csr.load() >> (off * 8u)) & 0xFFFFFFFFull);
+            return static_cast<uint32_t>((eeCsr(gs_regs) >> (off * 8u)) & 0xFFFFFFFFull);
         }
+        vu1thread::sync(vu1thread::SyncGsPrivRead);
         if (uint64_t *reg = gsRegPtr(gs_regs, address))
         {
             return static_cast<uint32_t>((*reg >> (off * 8u)) & 0xFFFFFFFFull);

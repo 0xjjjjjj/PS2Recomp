@@ -57,9 +57,10 @@ namespace vu1thread
     // GS FINISH interrupts stay on the EE: predicted from the posted bytes and raised at the kick
     using IrqFn = void (*)(void *user, uint32_t cause);
     void setGsIrq(IrqFn fn, void *user);
-    uint32_t scanFinish(const uint8_t *gif, size_t n); // A+D FINISH writes in a GIF stream
+    uint32_t scanFinish(const uint8_t *gif, size_t n, uint32_t *signals = nullptr); // A+D FINISH (SIGNAL)
     // FINISH writes in the DIRECT payloads of a VIF1 stream; cycle and pendImg carry its state
-    uint32_t vif1PredictFinish(const uint8_t *data, uint32_t size, uint32_t &cycle, uint32_t &pendImg);
+    uint32_t vif1PredictFinish(const uint8_t *data, uint32_t size, uint32_t &cycle, uint32_t &pendImg,
+                               uint32_t *signals);
     void predictFinish(uint32_t n);                   // EE: raise n FINISH interrupts now
     void workerFinish();                              // worker: a FINISH that would interrupt
     void deliverLate();                               // EE: interrupts the EE did not predict

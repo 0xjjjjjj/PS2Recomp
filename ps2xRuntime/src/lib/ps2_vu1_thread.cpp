@@ -234,7 +234,7 @@ void setGsIrq(IrqFn fn, void *user)
     g_irqUser = user;
 }
 
-uint32_t scanFinish(const uint8_t *d, size_t n)
+uint32_t scanFinish(const uint8_t *d, size_t n, uint32_t *signals)
 {
     uint32_t found = 0;
     size_t pos = 0;
@@ -252,8 +252,13 @@ uint32_t scanFinish(const uint8_t *d, size_t n)
         {
             for (uint32_t l = 0; l < nloop && pos + 16u <= n; ++l)
                 for (uint32_t r = 0; r < nreg && pos + 16u <= n; ++r, pos += 16u)
-                    if (((regs >> (4u * r)) & 0xFu) == 0xEu && d[pos + 8] == 0x61u)
-                        ++found;
+                    if (((regs >> (4u * r)) & 0xFu) == 0xEu && (d[pos + 8] == 0x61u || d[pos + 8] == 0x60u))
+                    {
+                        if (d[pos + 8] == 0x61u)
+                            ++found;
+                        else if (signals)
+                            ++*signals;
+                    }
         }
         else if (flg == 1u)
             pos += 16u * ((static_cast<size_t>(nloop) * nreg + 1u) / 2u);
