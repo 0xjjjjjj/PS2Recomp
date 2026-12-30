@@ -269,6 +269,11 @@ struct JumpTable
     std::vector<uint32_t> targets; // Jump targets
 };
 
+namespace vu1thread
+{
+struct Item; // runtime/ps2_vu1_thread.h
+}
+
 class PS2Memory
 {
 public:
@@ -356,6 +361,7 @@ public:
     void processVIF1Data(uint32_t srcPhysAddr, uint32_t sizeBytes);
     void processVIF1Data(const uint8_t *data, uint32_t sizeBytes);
     void processPendingTransfers();
+    void processPendingTransfersImpl(bool fromKick); // fromKick: may go to the VU1 thread
     std::vector<uint32_t> consumeCompletedDmacCauses();
 
     int pollDmaRegisters();
@@ -443,6 +449,8 @@ public:
         std::vector<uint8_t> chainData;
         uint64_t r3z5Seq = 0; // [tmp] r3z5b: drain sequence for CHN/PROC join
     };
+    void snapshotTransfer(PendingTransfer &p, std::vector<std::vector<uint8_t>> &out, bool gif);
+    static void runPostedTransfers(void *user, vu1thread::Item &item);
     std::vector<PendingTransfer> m_pendingGifTransfers;
     std::vector<PendingTransfer> m_pendingVif0Transfers;
     std::vector<PendingTransfer> m_pendingVif1Transfers;

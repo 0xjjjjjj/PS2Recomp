@@ -1,5 +1,6 @@
 #include "Common.h"
 #include "System.h"
+#include "runtime/ps2_vu1_thread.h"
 
 namespace ps2_syscalls
 {
@@ -9,6 +10,7 @@ namespace ps2_syscalls
         int videoMode = getRegU32(ctx, 5);  // $a1 - 0=NTSC, 1=PAL, 2=VESA, 3=HiVision
         int frameMode = getRegU32(ctx, 6);  // $a2 - 0=field, 1=frame
 
+        vu1thread::sync(vu1thread::SyncGsPrivWrite);
         if (runtime)
         {
             auto &gs = runtime->memory().gs();
@@ -39,6 +41,7 @@ namespace ps2_syscalls
 
     void GsGetIMR(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        vu1thread::sync(vu1thread::SyncGsPrivWrite); // the worker reads IMR (FINISH)
         uint64_t imr = 0;
         if (runtime)
         {
@@ -60,6 +63,7 @@ namespace ps2_syscalls
 
     void GsPutIMR(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        vu1thread::sync(vu1thread::SyncGsPrivWrite); // the worker reads IMR (FINISH)
         const uint64_t newImr = GPR_U64(ctx, 4);
         uint64_t oldImr = 0;
         if (runtime)

@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include "runtime/gs/gs_frontend.h"
+#include "runtime/ps2_vu1_thread.h"
 
 // [tmp] item 4 (2026-12-19): host presentation frame for the GS viewport log;
 // strong definition in src/main_headless_render.cpp.
@@ -793,6 +794,7 @@ __attribute__((weak, noinline)) void gsGifTransferObserve(const uint8_t *data,
 
 void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
 {
+    vu1thread::syncAnyThread(vu1thread::SyncGsEntry); // GS input outside the VU1 thread
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     if (!data || sizeBytes < 16 || !m_backend)
         return;
@@ -1633,6 +1635,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
 
 void GS::writeRegister(uint8_t regAddr, uint64_t value)
 {
+    vu1thread::syncAnyThread(vu1thread::SyncGsEntry); // GS input outside the VU1 thread
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     writeRegisterUnlocked(regAddr, value);
 }
@@ -2113,6 +2116,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     }
     case GS_REG_SIGNAL:
     {
+        vu1thread::count(static_cast<vu1thread::Stat>(vu1thread::Signal0 + (g_gsGifPath & 3)));
         if (m_privRegs)
         {
             uint32_t id = static_cast<uint32_t>(value & 0xFFFFFFFF);
@@ -2126,6 +2130,7 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     }
     case GS_REG_FINISH:
     {
+        vu1thread::count(static_cast<vu1thread::Stat>(vu1thread::Finish0 + (g_gsGifPath & 3)));
         if (m_backend)
         {
             m_backend->Flush();
@@ -2138,13 +2143,18 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
             // FINISH event raises an INTC GS interrupt (cause 0), as on real hardware.
             if ((m_privRegs->imr & (1ull << 9)) == 0u && m_intcCause)
             {
-                m_intcCause(0u);
+                vu1thread::count(vu1thread::FinishIrq);
+                if (vu1thread::onWorker())
+                    vu1thread::workerFinish(); // the EE raised it at the kick
+                else
+                    m_intcCause(0u);
             }
         }
         break;
     }
     case GS_REG_LABEL:
     {
+        vu1thread::count(static_cast<vu1thread::Stat>(vu1thread::Label0 + (g_gsGifPath & 3)));
         if (m_privRegs)
         {
             uint32_t id = static_cast<uint32_t>(value & 0xFFFFFFFF);
@@ -2443,6 +2453,7 @@ bool GS::clearActiveFramebuffer(uint32_t rgba)
 
 uint32_t GS::consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
 {
+    vu1thread::syncAnyThread(vu1thread::SyncGsEntry); // GS input outside the VU1 thread
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     return m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
 }

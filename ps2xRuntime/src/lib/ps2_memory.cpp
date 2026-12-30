@@ -1,6 +1,7 @@
 #include "runtime/ps2_memory.h"
 #include "runtime/ps2_address.h"
 #include "runtime/gs/gs_frontend.h"
+#include "runtime/ps2_vu1_thread.h"
 #include "ps2_log.h"
 #include <atomic>
 #include <chrono>
@@ -42,7 +43,7 @@ void giveChainBufs(Transfers &ts)
 {
     std::lock_guard<std::mutex> lk(g_chainSpareMu);
     for (auto &t : ts)
-        if (t.chainData.capacity() && g_chainSpare.size() < 8u && t.chainData.capacity() <= (64u << 20))
+        if (t.chainData.capacity() && g_chainSpare.size() < 64u && t.chainData.capacity() <= (64u << 20))
             g_chainSpare.push_back(std::move(t.chainData));
 }
 } // namespace
@@ -579,6 +580,7 @@ bool PS2Memory::initialize(size_t ramSize)
         // Initialize DMA registers
         memset(dma_regs, 0, sizeof(dma_regs));
 
+        vu1thread::start(&PS2Memory::runPostedTransfers, this);
         return true;
     }
     catch (const std::exception &e)
@@ -844,11 +846,12 @@ const uint8_t *PS2Memory::mapVuMemory(uint32_t physAddr, uint32_t size, uint32_t
     {
         return ptr;
     }
-    if (const uint8_t *ptr = mapRange(PS2_VU1_CODE_BASE, PS2_VU1_CODE_SIZE, m_vu1Code))
-    {
-        return ptr;
-    }
-    return mapRange(PS2_VU1_DATA_BASE, PS2_VU1_DATA_SIZE, m_vu1Data);
+    const uint8_t *vu1 = mapRange(PS2_VU1_CODE_BASE, PS2_VU1_CODE_SIZE, m_vu1Code);
+    if (!vu1)
+        vu1 = mapRange(PS2_VU1_DATA_BASE, PS2_VU1_DATA_SIZE, m_vu1Data);
+    if (vu1)
+        vu1thread::sync(vu1thread::SyncVu1Mem); // the worker unpacks into and runs VU1 memory
+    return vu1;
 }
 
 uint32_t PS2Memory::translateAddress(uint32_t virtualAddress)
@@ -955,6 +958,43 @@ int32_t PS2Memory::tlbProbe(uint32_t vpn) const
     return -1;
 }
 
+namespace
+{
+// EE write to a GS privileged register with the VU1 thread busy; true: done here. The worker
+// reads IMR and SIGLBLID (wait for those) and sets CSR SIGNAL/FINISH: a CSR write merges its
+// other bits now and posts its write-one-to-clear, so it runs after the kicks before it.
+bool postGsPrivWrite(GSRegisters &gs, uint32_t address, uint64_t value, uint8_t width)
+{
+    const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+    if (regOff == 0x1010u || regOff == 0x1040u || regOff == 0x1080u)
+    {
+        vu1thread::sync(vu1thread::SyncGsPrivWrite);
+        return false;
+    }
+    if (regOff != 0x1000u || vu1thread::idle() || vu1thread::onWorker())
+    {
+        vu1thread::count(regOff == 0x1000u ? vu1thread::SyncGsPrivWrite : vu1thread::GsDisplayWrite);
+        return false;
+    }
+    const bool low = width == 8u || (address & 7u) == 0u;
+    const uint64_t clear = low ? (value & 3u) : 0u;
+    if (width == 8u)
+        writeCsrFull(gs.csr, value & ~3ull);
+    else
+        writeCsrHalf(gs.csr, address & 7u, static_cast<uint32_t>(low ? (value & ~3ull) : value));
+    if (clear)
+    {
+        vu1thread::count(vu1thread::PostCsr);
+        vu1thread::Item it = vu1thread::takeItem();
+        it.privAddr = address;
+        it.privWidth = 1u;
+        it.privValue = clear;
+        vu1thread::post(std::move(it));
+    }
+    return true;
+}
+} // namespace
+
 uint8_t PS2Memory::read8(uint32_t address)
 {
     const bool scratch = isScratchpad(address);
@@ -1030,6 +1070,7 @@ uint32_t PS2Memory::read32(uint32_t address)
 
     if (isGsPrivReg(address))
     {
+        vu1thread::sync(vu1thread::SyncGsPrivRead);
         uint32_t off = address & 7;
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
@@ -1078,6 +1119,7 @@ uint64_t PS2Memory::read64(uint32_t address)
 
     if (isGsPrivReg(address))
     {
+        vu1thread::sync(vu1thread::SyncGsPrivRead);
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
         {
@@ -1255,6 +1297,8 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
 
     if (isGsPrivReg(address))
     {
+        if (postGsPrivWrite(gs_regs, address, value, 4))
+            return;
         uint32_t off = address & 7;
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
@@ -1316,6 +1360,8 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
 
     if (isGsPrivReg(address))
     {
+        if (postGsPrivWrite(gs_regs, address, value, 8))
+            return;
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
         {
@@ -1383,6 +1429,7 @@ void PS2Memory::write128(uint32_t address, __m128i value)
     }
     if (!scratch && physAddr == 0x10005000u) // VIF1_FIFO
     {
+        vu1thread::sync(vu1thread::SyncVif1Fifo);
         alignas(16) uint8_t fifoData[16];
         _mm_storeu_si128(reinterpret_cast<__m128i *>(fifoData), value);
         processVIF1Data(fifoData, sizeof(fifoData));
@@ -1482,6 +1529,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
         // NB: unreachable from write8/16/32/64 today since those all funnel IO
         // register writes through addresses in PS2_IO_BASE's range, which is
         // disjoint from PS2_GS_PRIV_REG_BASE; kept correct for direct callers.
+        vu1thread::sync(vu1thread::SyncGsPrivWrite);
         m_ioRegisters[address] = value;
         const uint32_t off = address & 7u;
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
@@ -1527,6 +1575,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
 
     if (address >= 0x10003C00u && address < 0x10003E00u)
     {
+        vu1thread::sync(vu1thread::SyncVif1Reg); // the worker owns vif1_regs and the PATH3 mask
         m_vifWriteCount.fetch_add(1, std::memory_order_relaxed);
 
         switch (address)
@@ -1973,7 +2022,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     (channelBase == 0x1000A000u) ? (m_gifPacketCallback || m_gifArbiter != nullptr) : true;
                 if (autoProcessTransfers)
                 {
-                    processPendingTransfers();
+                    processPendingTransfersImpl(true);
                 }
             }
         }
@@ -2402,6 +2451,77 @@ void PS2Memory::completeDmacChannel(uint32_t channelBase, uint32_t cause)
 
 void PS2Memory::processPendingTransfers()
 {
+    vu1thread::sync(vu1thread::SyncStub); // callers outside a kick expect the GS to have it all
+    processPendingTransfersImpl(false);
+}
+
+// Source bytes of a normal-mode transfer, split where the inline path splits its calls
+void PS2Memory::snapshotTransfer(PendingTransfer &p, std::vector<std::vector<uint8_t>> &out, bool gif)
+{
+    if (!p.chainData.empty())
+    {
+        out.push_back(std::move(p.chainData));
+        return;
+    }
+    if (p.qwc == 0)
+        return;
+    vu1thread::count(vu1thread::PostNormal);
+    const uint64_t bytes64 = static_cast<uint64_t>(p.qwc) * 16ull;
+    uint32_t bytesLeft = (bytes64 > 0xFFFFFFFFull) ? 0xFFFFFFFFu : static_cast<uint32_t>(bytes64);
+    uint32_t srcPhys = 0;
+    try
+    {
+        srcPhys = translateAddress(p.srcAddr);
+    }
+    catch (const std::exception &)
+    {
+        return;
+    }
+    const uint8_t *base = p.fromScratchpad ? m_scratchpad : m_rdram;
+    const uint32_t size = p.fromScratchpad ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+    while (bytesLeft >= (gif ? 16u : 1u))
+    {
+        if (srcPhys >= size)
+            srcPhys = 0;
+        uint32_t chunk = bytesLeft;
+        if (srcPhys + chunk > size)
+            chunk = size - srcPhys;
+        if (chunk == 0)
+            break;
+        std::vector<uint8_t> b = takeChainBuf();
+        b.assign(base + srcPhys, base + srcPhys + chunk);
+        out.push_back(std::move(b));
+        bytesLeft -= chunk;
+        srcPhys += chunk;
+    }
+}
+
+void PS2Memory::runPostedTransfers(void *user, vu1thread::Item &item)
+{
+    auto *self = static_cast<PS2Memory *>(user);
+    if (item.privWidth)
+        self->gs_regs.csr.fetch_and(~item.privValue); // a posted CSR SIGNAL/FINISH clear
+    for (auto &b : item.gif)
+        self->submitGifPacket(GifPathId::Path3, b.data(), static_cast<uint32_t>(b.size()), false);
+    for (auto &b : item.vif1)
+        self->processVIF1Data(b.data(), static_cast<uint32_t>(b.size()));
+    if (self->m_gifArbiter)
+        self->m_gifArbiter->drain();
+    std::lock_guard<std::mutex> lk(g_chainSpareMu);
+    for (auto *v : {&item.gif, &item.vif1})
+        for (auto &b : *v)
+            if (b.capacity() && g_chainSpare.size() < 64u && b.capacity() <= (64u << 20))
+                g_chainSpare.push_back(std::move(b));
+}
+
+void PS2Memory::processPendingTransfersImpl(bool fromKick)
+{
+    vu1thread::report(g_vifLogFrame);
+    // A kick goes to the worker: GIF then VIF1, as below; VIF0 and the DMAC completion stay here
+    const bool post = fromKick && vu1thread::enabled() && !vu1thread::onWorker();
+    vu1thread::Item item;
+    if (post)
+        item = vu1thread::takeItem();
     const bool hadGif = !m_pendingGifTransfers.empty();
     uint32_t observedGifQwc = 0u;
     for (const auto &transfer : m_pendingGifTransfers)
@@ -2419,7 +2539,14 @@ void PS2Memory::processPendingTransfers()
         gifStat = (gifStat & ~kGifFqcMask) | (observedGifQwc << 24u);
     }
 
-    for (size_t idx = 0; idx < m_pendingGifTransfers.size(); ++idx)
+    for (size_t idx = 0; post && idx < m_pendingGifTransfers.size(); ++idx)
+    {
+        m_seenGifCopy = true;
+        m_gifCopyCount.fetch_add(1, std::memory_order_relaxed);
+        vu1thread::count(vu1thread::PostGif);
+        snapshotTransfer(m_pendingGifTransfers[idx], item.gif, true);
+    }
+    for (size_t idx = 0; !post && idx < m_pendingGifTransfers.size(); ++idx)
     {
         auto &p = m_pendingGifTransfers[idx];
         if (!p.chainData.empty())
@@ -2546,6 +2673,12 @@ void PS2Memory::processPendingTransfers()
     const bool hadVif1 = !m_pendingVif1Transfers.empty();
     for (auto &p : m_pendingVif1Transfers)
     {
+        if (post)
+        {
+            vu1thread::count(vu1thread::PostVif1);
+            snapshotTransfer(p, item.vif1, false);
+            continue;
+        }
         if (!p.chainData.empty())
         {
             // [tmp] r3z5b: separator so V1UNP pos values join to the CHN tags (HALOGEN_R3Z5_LOG=1).
@@ -2626,7 +2759,24 @@ void PS2Memory::processPendingTransfers()
     giveChainBufs(m_pendingVif1Transfers);
     m_pendingVif1Transfers.clear();
 
-    if (m_gifArbiter)
+    if (post && (!item.gif.empty() || !item.vif1.empty()))
+    {
+        // The EE sees FINISH interrupts at the kick, as inline: walk the bytes for them here
+        static uint32_t shadowCycle = 0, shadowImg = 0; // VIF1 state at the end of the last post
+        if (vu1thread::idle())
+            shadowCycle = vif1_regs.cycle, shadowImg = m_vif1PendingPath2ImageQwc;
+        uint32_t fin = 0;
+        for (const auto &b : item.gif)
+            fin += vu1thread::scanFinish(b.data(), b.size());
+        for (const auto &b : item.vif1)
+            fin += vu1thread::vif1PredictFinish(b.data(), static_cast<uint32_t>(b.size()), shadowCycle, shadowImg);
+        if ((gs_regs.imr & (1ull << 9)) == 0u) // FINISHMSK clear: the GS interrupts
+            vu1thread::predictFinish(fin);
+        vu1thread::post(std::move(item));
+    }
+    else if (post)
+        vu1thread::recycle(item);
+    else if (m_gifArbiter)
         m_gifArbiter->drain();
 
     static constexpr uint32_t GIF_CHANNEL = 0x1000A000;
@@ -2750,6 +2900,7 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
     {
         if (m_path3Masked)
         {
+            vu1thread::count(vu1thread::Path3Deferred);
             m_path3MaskedFifo.emplace_back(data, data + sizeBytes);
             return;
         }
@@ -3115,6 +3266,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
     {
         // NB: unreachable from read8/16/32/64 today, same reasoning as the write
         // path above; kept correct for direct callers.
+        vu1thread::sync(vu1thread::SyncGsPrivRead);
         const uint32_t off = address & 7u;
         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
         if (regOff == kGsCsrRegOffset)
@@ -3142,6 +3294,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
 
     if (address == 0x10003020u) // GIF_STAT
     {
+        vu1thread::sync(vu1thread::SyncGifStat); // M3P is the worker's PATH3 mask
         uint32_t stat = m_ioRegisters.count(address) ? m_ioRegisters[address] : 0u;
         const uint32_t mode = m_ioRegisters.count(0x10003010u) ? m_ioRegisters[0x10003010u] : 0u;
         const uint32_t ctrl = m_ioRegisters.count(0x10003000u) ? m_ioRegisters[0x10003000u] : 0u;

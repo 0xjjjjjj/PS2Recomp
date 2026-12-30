@@ -4,6 +4,7 @@
 #include "ps2_syscalls.h"
 #include "game_overrides.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/ps2_vu1_thread.h"
 #include "runtime/gs/gs_frontend.h"
 #include "runtime/gs/gs_cpu_backend.h"
 #include "runtime/ee_scheduler.h"
@@ -768,6 +769,7 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
 
 bool PS2Runtime::syncCoreSubsystems()
 {
+    vu1thread::sync(vu1thread::SyncStub); // it may rebind the GS and reset VU1
     uint8_t *const rdram = m_memory.getRDRAM();
     uint8_t *const gsVram = m_memory.getGSVRAM();
     if (!rdram || !gsVram)
@@ -791,38 +793,54 @@ bool PS2Runtime::syncCoreSubsystems()
                                       m_eeScheduler->dispatchIrq(false, cause);
                                   }
                               });
+    vu1thread::setFbrst([](void *user) -> uint32_t
+                        {
+                            auto *rt = static_cast<PS2Runtime *>(user);
+                            R5900Context *c = rt->m_eeScheduler ? rt->m_eeScheduler->currentContext() : nullptr;
+                            return (c ? c : &rt->m_cpuContext)->vu0_fbrst;
+                        },
+                        this);
+    vu1thread::setGsIrq([](void *user, uint32_t cause)
+                        {
+                            auto *rt = static_cast<PS2Runtime *>(user);
+                            if (rt->m_eeScheduler)
+                                rt->m_eeScheduler->dispatchIrq(false, cause);
+                        },
+                        this);
     m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
                                  {
-                                     R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
-                                     if (!cpuContext)
+                                     const bool worker = vu1thread::onWorker(); // VU1 thread: no EE context
+                                     R5900Context *cpuContext = worker ? nullptr : m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+                                     if (!cpuContext && !worker)
                                      {
                                          cpuContext = &m_cpuContext;
                                      }
-                                     m_vu1.state().dBitEnabled =
-                                         (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
-                                     m_vu1.state().tBitEnabled =
-                                         (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+                                     const uint32_t fbrst = worker ? vu1thread::itemFbrst() : cpuContext->vu0_fbrst;
+                                     m_vu1.state().dBitEnabled = (fbrst & (1u << 10)) != 0u;
+                                     m_vu1.state().tBitEnabled = (fbrst & (1u << 11)) != 0u;
                                      m_vu1.execute(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
                                                    m_gs, &m_memory, startPC, top, itop, tmpVuSliceCycles()); // [tmp] r5s7
+                                     if (cpuContext) // CoN never reads VPU_STAT (no CFC2 vi29)
                                      cpuContext->vu0_vpu_stat =
                                          (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                          (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
                                          (m_vu1.state().stoppedByT ? 0x0400u : 0u); });
     m_memory.setVu1MscntCallback([this](uint32_t top, uint32_t itop)
                                  {
-                                     R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
-                                     if (!cpuContext)
+                                     const bool worker = vu1thread::onWorker(); // VU1 thread: no EE context
+                                     R5900Context *cpuContext = worker ? nullptr : m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+                                     if (!cpuContext && !worker)
                                      {
                                          cpuContext = &m_cpuContext;
                                      }
-                                     m_vu1.state().dBitEnabled =
-                                         (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
-                                     m_vu1.state().tBitEnabled =
-                                         (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+                                     const uint32_t fbrst = worker ? vu1thread::itemFbrst() : cpuContext->vu0_fbrst;
+                                     m_vu1.state().dBitEnabled = (fbrst & (1u << 10)) != 0u;
+                                     m_vu1.state().tBitEnabled = (fbrst & (1u << 11)) != 0u;
                                      m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                   m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
                                                   m_gs, &m_memory, top, itop, tmpVuSliceCycles()); // [tmp] r5s7
+                                     if (cpuContext) // CoN never reads VPU_STAT (no CFC2 vi29)
                                      cpuContext->vu0_vpu_stat =
                                          (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                          (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
@@ -2883,6 +2901,7 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
     constexpr uint32_t GIF_TADR = 0x1000A030u;
     constexpr uint32_t GIF_CHCR = 0x1000A000u;
 
+    vu1thread::sync(vu1thread::SyncStub); // the native GIF paths below use the GS directly
     ps2TraceGuestWrite(rdram, D_PCR, 4u, dPcrValue, 0u, "WRITE32", ctx);
     m_memory.writeIORegister(D_PCR, dPcrValue);
     ps2TraceGuestWrite(rdram, D_STAT, 4u, dStatValue, 0u, "WRITE32", ctx);

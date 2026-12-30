@@ -1,4 +1,5 @@
 #include "runtime/gs/ps2_gif_arbiter.h"
+#include "runtime/ps2_vu1_thread.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -50,6 +51,7 @@ std::vector<std::vector<uint8_t>> t_spare; // reused packet buffers (EE thread; 
 
 void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl)
 {
+    vu1thread::syncAnyThread(vu1thread::SyncGsEntry);
     if (!data || sizeBytes < 16 || !m_processFn)
         return;
 
@@ -74,6 +76,7 @@ void HalogenGifLogMark(unsigned long long tick) // [tmp] vblank marker in the pa
 
 void GifArbiter::drain()
 {
+    vu1thread::syncAnyThread(vu1thread::SyncGsEntry);
     if (!m_processFn)
         return;
 
@@ -109,6 +112,7 @@ void GifArbiter::drain()
 
 void GifArbiter::submitAndDrain(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl)
 {
+    vu1thread::syncAnyThread(vu1thread::SyncGsEntry);
     static bool busy = false; // a packet is being processed: nested submits take the queue
     if (busy || !m_queue.empty() || !data || sizeBytes < 16 || !m_processFn)
     {

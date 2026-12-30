@@ -1,5 +1,6 @@
 // Based on Blackline Interactive implementation
 #include "runtime/ps2_memory.h"
+#include "runtime/ps2_vu1_thread.h"
 #include <algorithm>
 #include "runtime/ps2_vu1.h"
 #include "ps2_log.h"
@@ -123,6 +124,90 @@ namespace
         if (firstSize < size)
             std::memcpy(micro, data + firstSize, size - firstSize);
     }
+}
+
+// The sizing walk of processVIF1Data below without its effects: FINISH writes in DIRECT payloads
+uint32_t vu1thread::vif1PredictFinish(const uint8_t *data, uint32_t sizeBytes, uint32_t &cycle, uint32_t &pendImg)
+{
+    uint32_t found = 0, pos = 0;
+    while (pos + 4 <= sizeBytes)
+    {
+        if (pendImg != 0u)
+        {
+            const uint32_t availableQw = (sizeBytes - pos) / 16u;
+            if (availableQw == 0u)
+                break;
+            const uint32_t chunkQw = std::min<uint32_t>(pendImg, availableQw);
+            pos += chunkQw * 16u;
+            pendImg -= chunkQw;
+            continue;
+        }
+        uint32_t cmd;
+        std::memcpy(&cmd, data + pos, 4);
+        pos += 4;
+        const uint8_t opcode = (cmd >> 24) & 0x7F;
+        const uint16_t imm = cmd & 0xFFFF;
+        const uint8_t num = (cmd >> 16) & 0xFF;
+        if (opcode == VIF_STCYCL)
+            cycle = imm;
+        else if (opcode == VIF_STMASK)
+        {
+            if (pos + 4 > sizeBytes)
+                break;
+            pos += 4;
+        }
+        else if (opcode == VIF_STROW || opcode == VIF_STCOL)
+        {
+            if (pos + 16 > sizeBytes)
+                break;
+            pos += 16;
+        }
+        else if (opcode == VIF_MPG)
+        {
+            const uint32_t mpgBytes = ((num == 0u) ? 256u : static_cast<uint32_t>(num)) * 8u;
+            if (sizeBytes - pos < mpgBytes)
+                break;
+            pos += mpgBytes;
+        }
+        else if (opcode == VIF_DIRECT || opcode == VIF_DIRECTHL)
+        {
+            uint32_t qwCount = imm ? imm : 65536u;
+            const uint32_t availableQw = (sizeBytes - pos) / 16u;
+            const bool truncated = qwCount > availableQw;
+            if (truncated)
+                qwCount = availableQw;
+            if (qwCount > 0)
+            {
+                found += scanFinish(data + pos, qwCount * 16u);
+                if (const uint32_t p = pendingGifImageQwc(data + pos, qwCount * 16u))
+                    pendImg = p;
+            }
+            pos += qwCount * 16;
+            if (truncated)
+                break;
+        }
+        else if ((opcode & 0x60) == 0x60)
+        {
+            const uint8_t vn = (opcode >> 2) & 0x3, vl = opcode & 0x3;
+            const int components = vn + 1;
+            const int bitsPerComponent = vl == 0 ? 32 : vl == 1 ? 16 : vl == 2 ? 8 : (vn == 3 ? 4 : 16);
+            const int bitsPerVector = (vl == 3 && vn == 3) ? 16 : (components * bitsPerComponent);
+            const uint32_t bytesPerVector = (bitsPerVector + 7) / 8;
+            const uint32_t writeVectorCount = (num == 0u) ? 256u : static_cast<uint32_t>(num);
+            uint32_t cl = cycle & 0xFFu, wl = (cycle >> 8) & 0xFFu;
+            if (cl == 0u)
+                cl = 1u;
+            if (wl == 0u)
+                wl = 1u;
+            uint32_t sourceVectorCount = writeVectorCount;
+            if (cl < wl)
+                sourceVectorCount = writeVectorCount / wl * cl + std::min(writeVectorCount % wl, cl);
+            pos += (sourceVectorCount * bytesPerVector + 3) & ~3u;
+            if (pos > sizeBytes)
+                break;
+        }
+    }
+    return found;
 }
 
 void PS2Memory::processVIF0Data(uint32_t srcPhys, uint32_t sizeBytes)
@@ -469,6 +554,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
         }
         else if (opcode == VIF_MSKPATH3)
         {
+            vu1thread::count(vu1thread::MskPath3);
             // VIF command docs: MSKPATH3 uses IMMEDIATE bit 15.
             const bool wasMasked = m_path3Masked;
             m_path3Masked = (imm & 0x8000u) != 0u;
