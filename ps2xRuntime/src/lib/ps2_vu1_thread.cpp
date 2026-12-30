@@ -35,10 +35,12 @@ bool g_statsOn = [] {
 
 namespace
 {
-const bool g_enabled = [] { // default on; HALOGEN_VU1_THREAD=0 runs every kick inline
+const bool g_enabled = [] { // HALOGEN_VU1_THREAD=1 (or FPLOG token vu1thread, for winbridge): on
     const char *t = std::getenv("HALOGEN_VU1_THREAD");
-    const char *f = std::getenv("HALOGEN_FPLOG"); // FPLOG token novu1thread: off through winbridge
-    return !(t && std::atoi(t) == 0) && !(f && std::strstr(f, "novu1thread"));
+    if (t)
+        return std::atoi(t) != 0;
+    const char *f = std::getenv("HALOGEN_FPLOG");
+    return f && std::strstr(f, "vu1thread") && !std::strstr(f, "novu1thread");
 }();
 constexpr uint64_t kRing = 1024; // kicks in flight: the EE waits past this, so latency stays bounded
 Item g_ring[kRing];              // single producer (EE), single consumer (worker)
