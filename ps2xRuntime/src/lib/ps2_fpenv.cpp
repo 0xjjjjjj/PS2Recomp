@@ -60,12 +60,12 @@ namespace
         }();
         return v;
     }
-    // Off by default until det and the laptop A/B say otherwise; HALOGEN_FTZ=1 turns it on
+    // On by default: det frames identical with and without it; HALOGEN_FTZ=0 or token noftz: IEEE
     bool ftzEnv()
     {
         static const bool v = [] {
             const char *f = std::getenv("HALOGEN_FPLOG"); // tokens ftz/noftz: winbridge passes FPLOG only
-            bool on = envFlag("HALOGEN_FTZ", false);
+            bool on = envFlag("HALOGEN_FTZ", true);
             if (f && std::strstr(f, "noftz")) on = false;
             else if (f && std::strstr(f, "ftz")) on = true;
             return on && !probeEnv();
@@ -125,10 +125,16 @@ namespace
             c->FltSave.MxCsr = c->MxCsr;
             return EXCEPTION_CONTINUE_EXECUTION;
         }
-        const bool simd = code == 0xC00002B5u || code == 0xC00002B4u || // STATUS_FLOAT_MULTIPLE_TRAPS/FAULTS
-                          code == EXCEPTION_FLT_DENORMAL_OPERAND || code == EXCEPTION_FLT_UNDERFLOW;
+        // Any EXCEPTION_FLT_* or FLOAT_MULTIPLE_*: Windows reports an SSE DE as FLT_INVALID_OPERATION
+        const bool simd = (code >= 0xC000008Du && code <= 0xC0000093u) || code == 0xC00002B4u || code == 0xC00002B5u;
         if (!simd || !(c->MxCsr & (kMxDE | kMxUE)) || (c->MxCsr & (kMxDM | kMxUM)) == (kMxDM | kMxUM))
+        {
+            if (code >= 0xC0000000u && code != 0xC0000005u) // access violations: the runtime's own guards
+                std::fprintf(stderr, "[fpenv] exception 0x%lx at off=0x%llx mxcsr=0x%lx step=%d\n",
+                             (unsigned long)code, (unsigned long long)(c->Rip - moduleBase()),
+                             (unsigned long)c->MxCsr, int(t_step));
             return EXCEPTION_CONTINUE_SEARCH;
+        }
         count(c->MxCsr, c->Rip);
         c->MxCsr = (c->MxCsr | kMxDM | kMxUM) & ~kMxFlags; // re-run the op masked, then re-arm
         c->FltSave.MxCsr = c->MxCsr;

@@ -4,7 +4,7 @@
 
 namespace ps2fpenv
 {
-    // At thread start: FTZ+DAZ with HALOGEN_FTZ=1; HALOGEN_DENORM=1 arms the DE/UE trap counter
+    // At thread start: FTZ+DAZ unless HALOGEN_FTZ=0; HALOGEN_DENORM=1 arms the DE/UE trap counter
     void threadStart(const char *name);
     bool ftzOn();
     bool probeOn();
