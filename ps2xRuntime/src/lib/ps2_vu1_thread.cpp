@@ -65,6 +65,8 @@ uint64_t tid()
 {
 #ifdef _WIN32
     return GetCurrentThreadId();
+#elif defined(__APPLE__)
+    return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pthread_self())); // pthread_t is a pointer
 #else
     return static_cast<uint64_t>(pthread_self());
 #endif
