@@ -30,15 +30,15 @@ alignas(64) std::atomic<uint64_t> g_posted{0}; // ring write index (EE), its own
 alignas(64) std::atomic<uint64_t> g_done{0};   // ring read index (worker)
 bool g_statsOn = [] {
     const char *s = std::getenv("HALOGEN_VU1_THREAD_STATS");
-    const char *t = std::getenv("HALOGEN_VU1_THREAD");
-    return (s && std::atoi(s) != 0) || (t && std::atoi(t) != 0);
+    return s && std::atoi(s) != 0;
 }();
 
 namespace
 {
-const bool g_enabled = [] {
+const bool g_enabled = [] { // default on; HALOGEN_VU1_THREAD=0 runs every kick inline
     const char *t = std::getenv("HALOGEN_VU1_THREAD");
-    return t && std::atoi(t) != 0;
+    const char *f = std::getenv("HALOGEN_FPLOG"); // FPLOG token novu1thread: off through winbridge
+    return !(t && std::atoi(t) == 0) && !(f && std::strstr(f, "novu1thread"));
 }();
 constexpr uint64_t kRing = 1024; // kicks in flight: the EE waits past this, so latency stays bounded
 Item g_ring[kRing];              // single producer (EE), single consumer (worker)
