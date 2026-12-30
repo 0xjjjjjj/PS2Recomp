@@ -1,9 +1,12 @@
 #include "runtime/ps2_prefault.h"
 
+#include <atomic>
 #include <chrono>
+#include <new>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <vector>
 
 #ifdef _WIN32
@@ -17,6 +20,57 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #endif
+
+namespace
+{
+    // FPLOG token bignew: operator new calls of 256 KB or more, the usual source of fresh-page faults
+    constexpr size_t kBig = 256u * 1024u;
+    constexpr int kSites = 256;
+    std::atomic<int> g_bigOn{-1};
+    std::atomic<uint64_t> g_bigN{0}, g_bigBytes{0};
+    std::atomic<uintptr_t> g_siteRa[kSites];
+    std::atomic<uint64_t> g_siteN[kSites], g_siteBytes[kSites];
+
+    bool bigOn()
+    {
+        int v = g_bigOn.load(std::memory_order_relaxed);
+        if (v < 0)
+        {
+            const char *f = std::getenv("HALOGEN_FPLOG");
+            v = f && std::strstr(f, "bignew") ? 1 : 0;
+            g_bigOn.store(v, std::memory_order_relaxed);
+        }
+        return v != 0;
+    }
+
+    __attribute__((noinline)) void noteBig(size_t n, uintptr_t ra)
+    {
+        g_bigN.fetch_add(1, std::memory_order_relaxed);
+        g_bigBytes.fetch_add(n, std::memory_order_relaxed);
+        uint32_t h = uint32_t((ra * 0x9E3779B97F4A7C15ull) >> 56) & (kSites - 1u);
+        for (int k = 0; k < kSites; ++k, h = (h + 1u) & (kSites - 1u))
+        {
+            uintptr_t cur = g_siteRa[h].load(std::memory_order_relaxed);
+            if (cur == 0 && g_siteRa[h].compare_exchange_strong(cur, ra)) cur = ra;
+            if (cur == ra)
+            {
+                g_siteN[h].fetch_add(1, std::memory_order_relaxed);
+                g_siteBytes[h].fetch_add(n, std::memory_order_relaxed);
+                return;
+            }
+        }
+    }
+}
+
+void *operator new(size_t n)
+{
+    void *p = std::malloc(n ? n : 1);
+    if (!p) throw std::bad_alloc();
+    if (n >= kBig && bigOn()) noteBig(n, reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+    return p;
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, size_t) noexcept { std::free(p); }
 
 namespace ps2prefault
 {
@@ -119,5 +173,31 @@ void runIfEnabled()
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::fprintf(stderr, "[prefault] %zu code ranges, %.1f MB touched in %.1f ms, faults +%llu (sum %u)\n",
                  ranges.size(), bytes / 1048576.0, ms, (unsigned long long)(pageFaults() - f0), sum & 1u);
+}
+void reportBigNew(const char *label, int top)
+{
+    if (!bigOn()) return;
+    static uint64_t lastN = 0, lastB = 0;
+    const uint64_t n = g_bigN.load(std::memory_order_relaxed), b = g_bigBytes.load(std::memory_order_relaxed);
+    std::fprintf(stderr, "[bignew] %s calls=%llu MB=%.1f\n", label, (unsigned long long)(n - lastN),
+                 double(b - lastB) / 1048576.0);
+    lastN = n, lastB = b;
+    if (top <= 0) return;
+#ifdef _WIN32
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+#else
+    const uintptr_t base = 0;
+#endif
+    std::vector<std::pair<uint64_t, int>> v;
+    for (int i = 0; i < kSites; ++i)
+        if (g_siteRa[i].load(std::memory_order_relaxed)) v.emplace_back(g_siteBytes[i].load(), i);
+    std::sort(v.rbegin(), v.rend());
+    for (size_t k = 0; k < v.size() && k < size_t(top); ++k)
+    {
+        const int i = v[k].second;
+        std::fprintf(stderr, "[bignew] top #%zu calls=%llu MB=%.1f off=0x%llx\n", k,
+                     (unsigned long long)g_siteN[i].load(), double(v[k].first) / 1048576.0,
+                     (unsigned long long)(g_siteRa[i].load() - base));
+    }
 }
 } // namespace ps2prefault
