@@ -237,7 +237,24 @@ inline uint8_t ps2PathWatchExtractByteFromWrite(uint32_t writeAddr, uint32_t wat
     return static_cast<uint8_t>((valueHi >> ((byteIndex - 8u) * 8u)) & 0xFFu);
 }
 
-inline void ps2TraceGuestWrite(uint8_t *rdram,
+// [tmp] r3y (round 3 item 3): single-address store watch for the vblank
+// gate byte at 0x486a64 ($gp-0xf8c), HALOGEN_R3Y=1, capped at 200 lines.
+[[gnu::cold, gnu::noinline]] inline void ps2TraceR3y(uint32_t size, uint64_t valueLo, const R5900Context *ctx)
+{
+    static const bool r3yOn = std::getenv("HALOGEN_R3Y") != nullptr;
+    static unsigned long long r3yLines = 0;
+    if (r3yOn && r3yLines < 200)
+    {
+        ++r3yLines;
+        std::cerr << "[tmp] r3y WR guestAddr=0x486a64 size=" << size
+                  << " valueLo=" << std::hex << static_cast<uint32_t>(valueLo)
+                  << " pc=" << (ctx != nullptr ? static_cast<uint64_t>(ctx->pc) : 0u)
+                  << std::dec << std::endl;
+    }
+}
+
+// Every guest store calls this: the watch stays out of line so the address test inlines
+[[gnu::always_inline]] inline void ps2TraceGuestWrite(uint8_t *rdram,
                                uint32_t guestAddr,
                                uint32_t size,
                                uint64_t valueLo,
@@ -245,21 +262,8 @@ inline void ps2TraceGuestWrite(uint8_t *rdram,
                                const char *op,
                                const R5900Context *ctx)
 {
-    // [tmp] r3y (round 3 item 3): single-address store watch for the vblank
-    // gate byte at 0x486a64 ($gp-0xf8c), HALOGEN_R3Y=1, capped at 200 lines.
-    if (guestAddr == 0x486a64u)
-    {
-        static const bool r3yOn = std::getenv("HALOGEN_R3Y") != nullptr;
-        static unsigned long long r3yLines = 0;
-        if (r3yOn && r3yLines < 200)
-        {
-            ++r3yLines;
-            std::cerr << "[tmp] r3y WR guestAddr=0x486a64 size=" << size
-                      << " valueLo=" << std::hex << static_cast<uint32_t>(valueLo)
-                      << " pc=" << (ctx != nullptr ? static_cast<uint64_t>(ctx->pc) : 0u)
-                      << std::dec << std::endl;
-        }
-    }
+    if (guestAddr == 0x486a64u) [[unlikely]]
+        ps2TraceR3y(size, valueLo, ctx);
     // [tmp] r3z46: huge-float watchpoint over the game data heap (rdram
     // 0x300000..0x390000), gated to the char-load window. r3z45 showed matMul's
     // copy block freezing per-record huge words into the record slot at ~f4697;

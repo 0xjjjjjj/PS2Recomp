@@ -311,6 +311,9 @@ static void r5jLogGsPrivWrite(uint32_t address, uint64_t value)
         bool written = false; // anchored by a COUNT write (a stopwatch reset)
     };
     WallTimer g_wallTimers[4]; // EE thread only, like the timer registers
+    // Map nodes of two registers advanceEeTimers touches on every charge (EE thread only)
+    const void *g_fastRegsOwner = nullptr;
+    uint32_t *g_gifStatReg = nullptr, *g_fromIpuChcr = nullptr;
 
     inline bool wallTimerApplies(uint32_t mode)
     {
@@ -537,6 +540,7 @@ bool PS2Memory::initialize(size_t ramSize)
 
         // Initialize I/O registers
         m_ioRegisters.clear();
+        g_fastRegsOwner = nullptr; // cached map nodes below are gone
 
         // Initialize GS registers
         memset(&gs_regs, 0, sizeof(gs_regs));
@@ -724,9 +728,17 @@ uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
 
     constexpr uint32_t kGifStat = 0x10003020u;
     constexpr uint32_t kGifFqcMask = 0x1F000000u;
-    auto gifStatIt = m_ioRegisters.find(kGifStat);
-    if (gifStatIt != m_ioRegisters.end())
-        gifStatIt->second &= ~kGifFqcMask;
+    // Runs on every guest charge: keep the map node (never erased after initialize), not a lookup
+    if (g_fastRegsOwner != this)
+        g_fastRegsOwner = this, g_gifStatReg = nullptr, g_fromIpuChcr = nullptr;
+    if (!g_gifStatReg)
+    {
+        auto gifStatIt = m_ioRegisters.find(kGifStat);
+        if (gifStatIt != m_ioRegisters.end())
+            g_gifStatReg = &gifStatIt->second;
+    }
+    if (g_gifStatReg)
+        *g_gifStatReg &= ~kGifFqcMask;
 
     if (g_timerDefer && (g_timerOwner == this || !g_timerOwner))
     {
@@ -2421,7 +2433,11 @@ size_t PS2Memory::pullToIpu(uint8_t *destination, size_t maxQuadwords)
 void PS2Memory::serviceIpuDma()
 {
     static constexpr uint32_t kFromIpu = 0x1000B000u;
-    uint32_t &chcr = m_ioRegisters[kFromIpu];
+    if (g_fastRegsOwner != this)
+        g_fastRegsOwner = this, g_gifStatReg = nullptr, g_fromIpuChcr = nullptr;
+    if (!g_fromIpuChcr)
+        g_fromIpuChcr = &m_ioRegisters[kFromIpu];
+    uint32_t &chcr = *g_fromIpuChcr;
     if ((chcr & 0x100u) == 0u)
         return;
     uint32_t &madr = m_ioRegisters[kFromIpu + 0x10u];
