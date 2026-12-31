@@ -31,6 +31,7 @@ extern int g_tmpVuVfTraceN; // [tmp] r3z3 item 1
 extern uint32_t g_tmpVuMscalPC; // [tmp] r3g
 // [tmp] r3a item 1: defined in vu/ps2_vu1_lower.cpp
 void r3aWatch(const char *tag, uint32_t pc, uint64_t cyc, uint32_t addr, uint32_t w0);
+extern int g_tmpVuTraceOff; // ps2_runtime.cpp: the [tmp] VU traces are off
 #define TMP_LOG(x)                                                                                                     \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -1292,6 +1293,65 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
             }
             } // [tmp] r3z9 block close
 
+            // Common case without the per-field loop: no mask, MODE 0 (no row add), CL >= WL (a source vector
+            // per write), a decoded format, no [tmp] traces; the same writes (HALOGEN_VIF_FAST=0: off)
+            static const int fastUnpack = [] { // 2: both ways, the writes compared ([vifcheck])
+                const char *e = std::getenv("HALOGEN_VIF_FAST");
+                return std::getenv("HALOGEN_R3Z40") || std::getenv("HALOGEN_R3LW") ? 0 : e ? std::atoi(e) : 1;
+            }();
+            static uint8_t vifPre[PS2_VU1_DATA_SIZE], vifFast[PS2_VU1_DATA_SIZE];
+            static uint64_t vifChecked = 0, vifDiffer = 0;
+            bool vifCompare = false;
+            if (fastUnpack && !maskEnable && (vif1_regs.mode & 3u) == 0u && cl >= wl && (vl != 3u || vn == 3u) && !r10a &&
+                g_tmpVuTraceOff && m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
+            {
+                const uint8_t *src = data + pos;
+                const uint32_t nc = static_cast<uint32_t>(components);
+                if (fastUnpack == 2) std::memcpy(vifPre, m_vu1Data, PS2_VU1_DATA_SIZE);
+                for (uint32_t w = 0; w < writeVectorCount; ++w, src += bytesPerVector)
+                {
+                    const uint32_t destVec = (vuAddr + (cl == wl ? w : (w / wl) * cl + w % wl)) & 0x3FFu;
+                    uint8_t *dst = m_vu1Data + destVec * 16u;
+                    uint32_t v[4];
+                    if (vl == 0u && nc == 4u) { std::memcpy(dst, src, 16); continue; }
+                    std::memcpy(v, dst, 16);
+                    if (vl == 3u)
+                    { // V4-5
+                        uint16_t packed;
+                        std::memcpy(&packed, src, 2);
+                        v[0] = packed & 0x1Fu, v[1] = (packed >> 5) & 0x1Fu, v[2] = (packed >> 10) & 0x1Fu;
+                        v[3] = (packed >> 15) & 0x01u;
+                    }
+                    else
+                        for (uint32_t c = 0; c < nc; ++c)
+                        {
+                            if (vl == 0u) std::memcpy(&v[c], src + c * 4u, 4);
+                            else if (vl == 1u)
+                            {
+                                uint16_t r;
+                                std::memcpy(&r, src + c * 2u, 2);
+                                v[c] = zeroExtend ? r : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(r)));
+                            }
+                            else v[c] = zeroExtend ? src[c] : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(src[c])));
+                        }
+                    if (nc == 1u && vl != 3u) v[1] = v[2] = v[3] = v[0]; // S-xx: one scalar to all four fields
+                    std::memcpy(dst, v, 16);
+                }
+                if (fastUnpack == 2)
+                { // the generic loop below writes from the same start; compared after it
+                    std::memcpy(vifFast, m_vu1Data, PS2_VU1_DATA_SIZE);
+                    std::memcpy(m_vu1Data, vifPre, PS2_VU1_DATA_SIZE);
+                    vifCompare = true;
+                }
+                else
+                {
+                    pos += totalBytes;
+                    if (pos > sizeBytes)
+                        break;
+                    continue;
+                }
+            }
+
             if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
             {
                 const uint8_t *srcBase = data + pos;
@@ -1537,6 +1597,16 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                         }
                     }
                 }
+            }
+            if (vifCompare)
+            {
+                const bool same = std::memcmp(vifFast, m_vu1Data, PS2_VU1_DATA_SIZE) == 0;
+                vifDiffer += !same;
+                if (++vifChecked % 100000u == 0u || (!same && vifDiffer <= 8u))
+                    std::fprintf(stderr, "[vifcheck] unpacks=%llu differ=%llu%s\n", (unsigned long long)vifChecked,
+                                 (unsigned long long)vifDiffer, same ? "" : " (vn/vl/cl/wl in the next lines)");
+                if (!same && vifDiffer <= 8u)
+                    std::fprintf(stderr, "[vifcheck] vn=%u vl=%u num=%u cl=%u wl=%u imm=0x%x\n", vn, vl, num, cl, wl, imm);
             }
             pos += totalBytes;
 
