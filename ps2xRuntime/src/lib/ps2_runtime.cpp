@@ -1208,6 +1208,16 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
     setIoPaths(paths);
 }
 
+#if defined(PS2X_GAME_MODULE_HOST)
+Ps2GeneratedFunctionTable g_ps2GeneratedFunctionTable{};
+
+void ps2SetGeneratedFunctionTable(uint32_t base, uint32_t end, uint32_t slotCount,
+                                  PS2Runtime::RecompiledFunction *table)
+{
+    g_ps2GeneratedFunctionTable = {base, end, table ? slotCount : 0u, table};
+}
+#endif
+
 namespace
 {
     bool generatedFunctionTableSlot(uint32_t address, uint32_t &slot)
