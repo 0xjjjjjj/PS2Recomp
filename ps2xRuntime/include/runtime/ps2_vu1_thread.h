@@ -16,6 +16,7 @@ namespace vu1thread
         Label3, FinishIrq, FinishLate, // FINISH interrupts; ones the EE did not predict at the kick
         MskPath3, Path3Deferred, Inline, // MSKPATH3 codes, PATH3 packets held by it, kicks run inline
         PostCsr, GsDisplayWrite, // CSR writes posted in order, display register writes (no wait)
+        MeshRace, // engine draw: a mesh rebuilt or its slot reused while the VU1 thread emitted it (0)
         kStats
     };
     extern std::atomic<uint64_t> g_stat[kStats];
