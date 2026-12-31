@@ -29,9 +29,10 @@ std::atomic<uint64_t> g_waitNs{0}, g_workNs{0}; // EE waits; worker time in item
 std::atomic<uint64_t> g_waitBy[kStats], g_waitNsBy[kStats];
 alignas(64) std::atomic<uint64_t> g_posted{0}; // ring write index (EE), its own cache line
 alignas(64) std::atomic<uint64_t> g_done{0};   // ring read index (worker)
-bool g_statsOn = [] {
+bool g_statsOn = [] { // or FPLOG token vu1stats (winbridge)
     const char *s = std::getenv("HALOGEN_VU1_THREAD_STATS");
-    return s && std::atoi(s) != 0;
+    const char *f = std::getenv("HALOGEN_FPLOG");
+    return (s && std::atoi(s) != 0) || (f && std::strstr(f, "vu1stats"));
 }();
 
 namespace
@@ -348,15 +349,16 @@ void report(int frame)
 {
     if (!g_statsOn)
         return;
-    static int last = 0;
-    if (frame - last < 600 && frame >= last)
+    static auto last = std::chrono::steady_clock::now(); // every 10 s (load-save frame numbers jump)
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last < std::chrono::seconds(10))
         return;
-    last = frame;
+    last = now;
     static const char *const names[kStats] = {
         "postVif1", "postGif", "postNormal", "gsPrivRd", "gsPrivWr", "vu1Mem", "vif1Reg", "vif1Fifo", "gifStat",
         "stub", "frameEnd", "vblank", "mesh", "slots", "gsEntry", "host", "other", "waited",
         "sig0", "sig1", "sig2", "sig3", "fin0", "fin1", "fin2", "fin3", "lbl0", "lbl1", "lbl2", "lbl3",
-        "finIrq", "finLate", "mskp3", "p3held", "inline", "postCsr", "gsDisplayWr"};
+        "finIrq", "finLate", "mskp3", "p3held", "inline", "postCsr", "gsDisplayWr", "meshRace"};
     std::fprintf(stderr, "[vu1thread] f=%d waitMs=%.1f workMs=%.1f finCredit=%lld", frame, g_waitNs.load() / 1e6,
                  g_workNs.load() / 1e6, static_cast<long long>(g_finishCredit.load()));
     for (int i = 0; i < kStats; ++i)
