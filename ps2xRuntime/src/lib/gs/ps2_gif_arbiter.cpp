@@ -68,6 +68,25 @@ void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeByte
     m_queue.push_back(std::move(pkt));
 }
 
+void GifArbiter::submitOwned(GifPathId pathId, std::vector<uint8_t> &buf)
+{
+    vu1thread::syncAnyThread(vu1thread::SyncGsEntry);
+    if (buf.size() < 16 || !m_processFn)
+        return;
+
+    GifArbiterPacket pkt;
+    pkt.pathId = pathId;
+    pkt.path3Image = (pathId == GifPathId::Path3) && isImagePacket(buf.data(), static_cast<uint32_t>(buf.size()));
+    pkt.data.swap(buf);
+    if (!t_spare.empty())
+    {
+        buf.swap(t_spare.back());
+        t_spare.pop_back();
+    }
+    buf.clear();
+    m_queue.push_back(std::move(pkt));
+}
+
 void HalogenGifLogMark(unsigned long long tick) // [tmp] vblank marker in the packet log (det park)
 {
     if (FILE *f = gifLog())
