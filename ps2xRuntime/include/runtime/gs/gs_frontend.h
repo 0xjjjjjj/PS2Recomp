@@ -133,6 +133,15 @@ public:
         return m_ctx[(index != 0) ? 1 : 0].frame;
     }
     GSDebugSnapshot getDebugSnapshot() const;
+    // One context, PRIM and RGBAQ: the per-kick read of halogen's particle capture (no backend call)
+    void getContextRgbaq(int index, GSContext &ctx, GSPrimReg &prim, uint8_t rgba[4], float &q) const
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+        ctx = m_ctx[index ? 1 : 0];
+        prim = m_prim;
+        rgba[0] = m_curR, rgba[1] = m_curG, rgba[2] = m_curB, rgba[3] = m_curA;
+        q = m_curQ;
+    }
     std::vector<GSDebugHistoryEntry> getDebugHistory() const;
     void clearDebugHistory();
     bool isDebugHistoryPaused() const;
