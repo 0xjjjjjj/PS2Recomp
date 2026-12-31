@@ -1211,7 +1211,7 @@ namespace
             }
             // Default: every program with an exact native version; HALOGEN_NATIVE_VU=0 runs the interpreter.
             const char *nv = std::getenv("HALOGEN_NATIVE_VU");
-            if (!nv) nv = "0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x160,0xc0,0xb8,0x1c0,0x240,0x170,0x80,0x120,0x70,0xb0,0x1a0";
+            if (!nv) nv = "0x230,0x220,0x210,0x3ce0,0xf0,0x20,0x10,0x180,0x1d0,0x60,0x160,0xc0,0xb8,0x1c0,0x240,0x170,0x80,0x120,0x70,0xb0,0x1a0,0x3cf0,0xd0,0x140,0x130";
             if (std::strcmp(nv, "0") != 0) parse(nv, nativePcs, nnative, 31);
             const char *ed = std::getenv("HALOGEN_ENGINE_DRAW"); // halogen's native mesh program (MSCAL 0x7ff)
             if (ed && std::strcmp(ed, "replace") == 0 && nnative < 32) nativePcs[nnative++] = 0x3FF8u;
@@ -2053,7 +2053,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                              uint32_t startPC, uint32_t top, uint32_t itop,
                              uint32_t maxCycles)
 {
-    resetScheduler();
+    // resetScheduler (KBs of pipeline state) runs before interpreting only, not per native kick
     m_state.pc = startPC & microAddressMask();
     g_tmpVuStatStartPc = m_state.pc; // [tmp] vustat
     g_tmpVuStatResumed = false;
@@ -2184,6 +2184,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
         static_cast<uint32_t>(std::strtoul(std::getenv("HALOGEN_NATIVE_VU_CHECK_SKIP"), nullptr, 0)) : 0xFFFFFFFFu;
     if (dlCheck && m_unit == Unit::VU1 && HalogenNativeVu1 && g_dl.isNative(dlPc) && dlPc != dlCheckSkip)
     { // check mode: run native on copies, then interpret as usual and compare everything
+        resetScheduler();
         static FILE *cf = std::fopen(dlCheck, "wb");
         static unsigned long long nk = 0, nbad = 0, nfall = 0;
         VU1State ns = m_state;
@@ -2271,6 +2272,7 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
             return;
         }
     }
+    resetScheduler();
     int dlSlot = -1;
     if (g_dl.f && m_unit == Unit::VU1 && g_vifLogFrame >= g_dl.fromFrame)
         for (uint32_t i = 0; i < g_dl.npcs; ++i)
