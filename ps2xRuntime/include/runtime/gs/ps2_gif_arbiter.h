@@ -31,6 +31,8 @@ public:
     void setProcessPacketFn(ProcessPacketFn fn) { m_processFn = std::move(fn); }
 
     void submit(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl = false);
+    // Queue `buf` itself (no copy); buf gets a spare buffer back (empty, maybe with capacity)
+    void submitOwned(GifPathId pathId, std::vector<uint8_t> &buf);
 
     void drain();
     // submit + drain; with nothing queued the packet is processed from `data` (no copy)

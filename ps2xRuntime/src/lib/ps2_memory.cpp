@@ -2539,7 +2539,7 @@ void PS2Memory::runPostedTransfers(void *user, vu1thread::Item &item)
     if (item.privWidth)
         self->gs_regs.csr.fetch_and(~item.privValue); // a posted CSR SIGNAL/FINISH clear
     for (auto &b : item.gif)
-        self->submitGifPacket(GifPathId::Path3, b.data(), static_cast<uint32_t>(b.size()), false);
+        self->submitGifPacketOwned(b);
     for (auto &b : item.vif1)
         self->processVIF1Data(b.data(), static_cast<uint32_t>(b.size()));
     if (self->m_gifArbiter)
@@ -2590,7 +2590,7 @@ void PS2Memory::processPendingTransfersImpl(bool fromKick)
         {
             m_seenGifCopy = true;
             m_gifCopyCount.fetch_add(1, std::memory_order_relaxed);
-            submitGifPacket(GifPathId::Path3, p.chainData.data(), static_cast<uint32_t>(p.chainData.size()), false);
+            submitGifPacketOwned(p.chainData); // queued without a copy; giveChainBufs recycles the spare
         }
         else if (p.qwc > 0)
         {
@@ -2901,7 +2901,9 @@ void PS2Memory::flushMaskedPath3Packets(bool drainImmediately)
         m_gifArbiter->drain();
 }
 
-void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool drainImmediately, bool path2DirectHl)
+namespace
+{
+void r5hCensus(GifPathId pathId, uint32_t sizeBytes)
 {
     // [tmp] r5h item 2 A21 (2026-12-23): per-frame GIF submission census by path
     // (Path1=VU1 XGKICK, Path2=VIF1, Path3=DMA chunks). A1's TRXDIR scan could not
@@ -2934,6 +2936,12 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
             r5hBytes[pi] += sizeBytes;
         }
     }
+}
+}
+
+void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool drainImmediately, bool path2DirectHl)
+{
+    r5hCensus(pathId, sizeBytes);
     if (!data || sizeBytes < 16)
         return;
 
@@ -2959,6 +2967,25 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
         m_gifArbiter->submit(pathId, data, sizeBytes, path2DirectHl);
     else if (m_gifPacketCallback)
         m_gifPacketCallback(data, sizeBytes);
+}
+
+void PS2Memory::submitGifPacketOwned(std::vector<uint8_t> &buf)
+{ // submitGifPacket(Path3, .., false) with the buffer moved into the queue: same order, one copy less
+    static const bool owned = [] { const char *e = std::getenv("HALOGEN_GIF_OWNED"); return !e || std::atoi(e); }();
+    const uint32_t sizeBytes = static_cast<uint32_t>(buf.size());
+    if (sizeBytes < 16 || !m_gifArbiter || !owned) // HALOGEN_GIF_OWNED=0: copied into the queue as before
+        return submitGifPacket(GifPathId::Path3, buf.data(), sizeBytes, false);
+    r5hCensus(GifPathId::Path3, sizeBytes);
+    if (m_path3Masked)
+    {
+        vu1thread::count(vu1thread::Path3Deferred);
+        m_path3MaskedFifo.emplace_back(buf.begin(), buf.end());
+        return;
+    }
+    flushMaskedPath3Packets(false);
+    extern uint32_t g_tmpGsProvenance;
+    g_tmpGsProvenance = 0xFFFFFFFFu;
+    m_gifArbiter->submitOwned(GifPathId::Path3, buf);
 }
 
 void PS2Memory::processGIFPacket(uint32_t srcPhysAddr, uint32_t qwCount)
