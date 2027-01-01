@@ -15,6 +15,11 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 #else
 #include <link.h>
 #include <sys/mman.h>
@@ -86,7 +91,7 @@ namespace
         uintptr_t lo, hi;
     };
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
     int onPhdr(dl_phdr_info *info, size_t, void *user)
     {
         if (info->dlpi_name && info->dlpi_name[0]) return 1; // the main program comes first, unnamed
@@ -115,6 +120,11 @@ namespace
                 const uintptr_t lo = reinterpret_cast<uintptr_t>(base) + sec[i].VirtualAddress;
                 out.push_back({lo, lo + sec[i].Misc.VirtualSize});
             }
+#elif defined(__APPLE__)
+        unsigned long size = 0; // image 0 is the main executable; getsegmentdata applies the slide
+        auto *mh = reinterpret_cast<const mach_header_64 *>(_dyld_get_image_header(0));
+        if (uint8_t *text = mh ? getsegmentdata(mh, "__TEXT", &size) : nullptr)
+            out.push_back({reinterpret_cast<uintptr_t>(text), reinterpret_cast<uintptr_t>(text) + size});
 #else
         dl_iterate_phdr(onPhdr, &out);
 #endif

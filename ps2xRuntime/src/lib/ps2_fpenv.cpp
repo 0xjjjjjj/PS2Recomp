@@ -22,7 +22,9 @@
 #else
 #include <dlfcn.h>
 #include <signal.h>
-#include <ucontext.h>
+#if PS2FPENV_X86
+#include <ucontext.h> // the x86 trap handlers only; macOS rejects it without _XOPEN_SOURCE
+#endif
 #endif
 
 namespace ps2fpenv
