@@ -119,13 +119,13 @@ int eeHostClockMode()
 
 namespace
 {
-    // HALOGEN_EE_CYCLE_RATE=P: host-clock mode charges P% of each generated block (100: off)
+    // HALOGEN_EE_CYCLE_RATE=P: host-clock mode charges P% of generated code (default 50, 100: off)
     uint32_t hostClockCycleRateQ16()
     {
         static const uint32_t q = []() -> uint32_t
         {
             const char *v = std::getenv("HALOGEN_EE_CYCLE_RATE");
-            const long p = v != nullptr ? std::strtol(v, nullptr, 10) : 100;
+            const long p = v != nullptr ? std::strtol(v, nullptr, 10) : 50;
             return p > 0 && p < 100 ? uint32_t(p * 65536 / 100) : 0u;
         }();
         return q;
