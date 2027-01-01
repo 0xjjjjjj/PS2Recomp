@@ -390,6 +390,7 @@ private:
 
     void assertExecutor() const;
     void advanceGuestCycles(uint32_t cycles) noexcept;
+    uint32_t rateCycles(uint32_t cycles) noexcept;
     void flushIopCycles() noexcept;
     [[nodiscard]] int allocateThreadId();
     GuestThread &acquireInvocationThread();
@@ -449,6 +450,8 @@ private:
     uint32_t m_pendingEeTimerInterrupts = 0;
     uint64_t m_eeCycle = 0;
     uint64_t m_iopPendingEeCycles = 0;
+    uint32_t m_cycleRateQ16 = 0; // host-clock EE cycle rate, 16.16 (0: full charge)
+    uint32_t m_cycleRateAcc = 0;
     uint64_t m_sliceEndCycle = kDefaultTimeSliceCycles;
     std::thread::id m_executorThread{};
     std::atomic<bool> m_running{false};

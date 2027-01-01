@@ -26,6 +26,10 @@ std::atomic<uint64_t> g_eeVblankLateNs{0}, g_eeVblankLateMaxNs{0}, g_eeVblankCou
 std::atomic<uint64_t> g_eePaceOverNs{0}, g_eePaceOverMaxNs{0}, g_eePaceWaits{0};
 // Host-clock mode: steady_clock ns of the next vblank's deadline (the window host phase-locks it)
 std::atomic<int64_t> g_eeVblankNextNs{0};
+// FPLOG gtime (item 52): guest cycles by source, EE thread only; on while g_eeGtPc is set
+uint64_t g_eeGtGen = 0, g_eeGtIdle = 0, g_eeGtCatch = 0, g_eeGtPaceN = 0, g_eeGtPaceNs = 0;
+uint32_t *g_eeGtPc = nullptr;      // charged cycles by guest pc, (pc & 0x1ffffff) >> 2
+uint32_t *g_eeGtPacePc = nullptr;  // pace waits by the running thread's pc, same index
 
 namespace ps2host
 {
@@ -87,6 +91,13 @@ static uint64_t g_hostClockVblanks = 0; // EE-thread only
 // Context whose COP0 Count tracks m_eeCycle while it runs (host-clock mode only).
 static R5900Context *g_hostClockCountCtx = nullptr;
 
+static inline void gtCharge(uint32_t cycles) noexcept
+{
+    g_eeGtGen += cycles;
+    if (g_hostClockCountCtx != nullptr)
+        g_eeGtPc[(g_hostClockCountCtx->pc & 0x1ffffffu) >> 2] += cycles;
+}
+
 int eeHostClockMode()
 {
     // HALOGEN_HOSTCLOCK=1: vblanks at 60 Hz wall time, EE clock caught up; =2 also unthrottled.
@@ -108,6 +119,18 @@ int eeHostClockMode()
 
 namespace
 {
+    // HALOGEN_EE_CYCLE_RATE=P: host-clock mode charges P% of generated code (default 50, 100: off)
+    uint32_t hostClockCycleRateQ16()
+    {
+        static const uint32_t q = []() -> uint32_t
+        {
+            const char *v = std::getenv("HALOGEN_EE_CYCLE_RATE");
+            const long p = v != nullptr ? std::strtol(v, nullptr, 10) : 50;
+            return p > 0 && p < 100 ? uint32_t(p * 65536 / 100) : 0u;
+        }();
+        return q;
+    }
+
     // Interpreting the IOP for a whole vblank of catch-up costs more than the EE frame itself.
     uint64_t hostClockIopCatchUpCycles()
     {
@@ -683,7 +706,12 @@ void EeScheduler::postEvent(EeEvent event)
 
 bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
 {
-    advanceGuestCycles(cycles);
+    if (m_cycleRateQ16 != 0u)
+        cycles = rateCycles(cycles);
+    if (g_eeGtPc != nullptr)
+        gtCharge(cycles);
+    if (cycles != 0u)
+        advanceGuestCycles(cycles);
     if (m_iopPendingEeCycles >= kIopBatchEeCycles)
     {
         flushIopCycles();
@@ -731,11 +759,24 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
 // function entry.
 void EeScheduler::chargeCycles(uint32_t cycles) noexcept
 {
-    advanceGuestCycles(cycles);
+    if (m_cycleRateQ16 != 0u)
+        cycles = rateCycles(cycles);
+    if (g_eeGtPc != nullptr)
+        gtCharge(cycles);
+    if (cycles != 0u)
+        advanceGuestCycles(cycles);
     if (m_iopPendingEeCycles >= kIopBatchEeCycles)
     {
         flushIopCycles();
     }
+}
+
+// Host-clock mode: generated code is charged this share of its instruction count (EE overclock).
+uint32_t EeScheduler::rateCycles(uint32_t cycles) noexcept
+{
+    const uint64_t a = uint64_t(cycles) * m_cycleRateQ16 + m_cycleRateAcc;
+    m_cycleRateAcc = uint32_t(a & 0xffffu);
+    return uint32_t(a >> 16);
 }
 
 void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
@@ -2299,6 +2340,13 @@ void EeScheduler::processDueDeadlines()
                         g_eePaceOverNs.fetch_add(over, std::memory_order_relaxed);
                         g_eePaceWaits.fetch_add(1, std::memory_order_relaxed);
                         maxInto(g_eePaceOverMaxNs, over);
+                        if (g_eeGtPc != nullptr)
+                        {
+                            ++g_eeGtPaceN;
+                            g_eeGtPaceNs += uint64_t((now - idle.t0).count());
+                            if (const R5900Context *c = currentContext())
+                                ++g_eeGtPacePc[(c->pc & 0x1ffffffu) >> 2];
+                        }
                     }
                     auto firstFuture = std::partition(m_deadlines.begin(), m_deadlines.end(), isDue);
                     due.insert(due.end(), std::make_move_iterator(m_deadlines.begin()),
@@ -2392,6 +2440,8 @@ void EeScheduler::processDueDeadlines()
         {
             // Clock catch-up outside the lock; the IOP gets at most hostClockIopCatchUpCycles() of it.
             const uint64_t iopBefore = m_iopPendingEeCycles;
+            if (g_eeGtPc != nullptr)
+                g_eeGtCatch += catchUpTo - m_eeCycle;
             for (uint64_t remaining = catchUpTo - m_eeCycle; remaining > 0u;)
             {
                 const uint32_t step = static_cast<uint32_t>(std::min<uint64_t>(remaining, 1u << 20));
@@ -2537,6 +2587,7 @@ void EeScheduler::processEvent(const EeEvent &event)
         }
         ++m_vsyncTick;
         g_hostClockVblanks = m_vsyncTick;
+        m_cycleRateQ16 = eeHostClockMode() != 0 ? hostClockCycleRateQ16() : 0u;
         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
         if (g_eeVblankHostHook != nullptr)
             g_eeVblankHostHook(m_vsyncTick); // det mode: host captures/inputs at a guest-fixed point
@@ -2717,6 +2768,8 @@ void EeScheduler::waitForEvent()
         if (hasTimerDeadline && (m_deadlines.empty() || m_eeCycle + timerCycles < deadlineCycle))
             deadlineCycle = m_eeCycle + timerCycles;
         const uint64_t skip = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
+        if (g_eeGtPc != nullptr)
+            g_eeGtIdle += skip;
         lock.unlock();
         for (uint64_t remaining = skip; remaining > 0u;)
         {
@@ -2783,6 +2836,8 @@ void EeScheduler::waitForEvent()
     if (!signaled || r3lIdleChargeEnabled())
     {
         const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
+        if (g_eeGtPc != nullptr)
+            g_eeGtIdle += elapsed;
         lock.unlock();
         uint64_t remaining = elapsed;
         while (remaining > 0u)
