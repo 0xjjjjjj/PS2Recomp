@@ -47,7 +47,8 @@ const bool g_enabled = [] { // HALOGEN_VU1_THREAD=1 (or FPLOG token vu1thread, f
 constexpr uint64_t kRing = 1024; // kicks in flight: the EE waits past this, so latency stays bounded
 Item g_ring[kRing];              // single producer (EE), single consumer (worker)
 alignas(64) std::atomic<uint64_t> g_queuedBytes{0};
-alignas(64) std::atomic<bool> g_sleeping{false}, g_eeWaiting{false};
+alignas(64) std::atomic<bool> g_sleeping{false};
+std::atomic<int> g_waiters{0}; // threads in waitDrained (EE, plus GS entries from other threads)
 // Only for the condition variables (an OS wait after a bounded spin). Never destroyed: the
 // worker still waits on them while exit() runs static destructors (that hung at exit).
 std::mutex &g_mu = *new std::mutex;
@@ -149,7 +150,7 @@ void loop()
                                std::memory_order_relaxed);
         recycleBufs(it);
         g_done.store(++done, std::memory_order_seq_cst);
-        if (g_eeWaiting.load(std::memory_order_seq_cst))
+        if (g_waiters.load(std::memory_order_seq_cst) > 0)
         {
             std::lock_guard<std::mutex> lk(g_mu);
             g_cvDone.notify_all();
@@ -214,9 +215,9 @@ void waitDrained(bool deliver, Stat why)
     if (g_done.load(std::memory_order_acquire) < target)
     {
         std::unique_lock<std::mutex> lk(g_mu);
-        g_eeWaiting.store(true, std::memory_order_seq_cst);
+        g_waiters.fetch_add(1, std::memory_order_seq_cst); // a bool here: the first waiter out muted the rest
         g_cvDone.wait(lk, [target] { return g_done.load(std::memory_order_seq_cst) >= target; });
-        g_eeWaiting.store(false, std::memory_order_relaxed);
+        g_waiters.fetch_sub(1, std::memory_order_relaxed);
     }
     const uint64_t ns = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
