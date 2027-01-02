@@ -13,6 +13,7 @@
 
 #include "gs/ps2_gif_arbiter.h"
 #include "ps2_ipu.h"
+#include "ps2_savestate.h"
 #if defined(_MSC_VER)
 #include <intrin.h>
 #elif defined(USE_SSE2NEON)
@@ -329,6 +330,32 @@ public:
     uint32_t advanceEeTimers(uint64_t eeCycles) noexcept;
     [[nodiscard]] uint64_t cyclesUntilNextEeTimerInterrupt() const noexcept;
     void resetEeTimers() noexcept;
+
+    // Item 39n (halogen savestates): the private EE timer bank, serialized so a
+    // loaded run resumes the same timer phase.
+    void writeEeTimerState(ps2x::SavestateWriter &writer) const
+    {
+        for (const auto &timer : m_eeTimers)
+        {
+            writer.u32(timer.count);
+            writer.u32(timer.mode);
+            writer.u32(timer.compare);
+            writer.u32(timer.hold);
+            writer.u64(timer.clockRemainder);
+        }
+    }
+    bool readEeTimerState(ps2x::SavestateReader &reader)
+    {
+        for (auto &timer : m_eeTimers)
+        {
+            timer.count = static_cast<uint32_t>(reader.u32());
+            timer.mode = static_cast<uint32_t>(reader.u32());
+            timer.compare = static_cast<uint32_t>(reader.u32());
+            timer.hold = static_cast<uint32_t>(reader.u32());
+            timer.clockRemainder = reader.u64();
+        }
+        return reader.ok();
+    }
 
     using GifPacketCallback = std::function<void(const uint8_t *, uint32_t)>;
     void setGifPacketCallback(GifPacketCallback cb) { m_gifPacketCallback = std::move(cb); }

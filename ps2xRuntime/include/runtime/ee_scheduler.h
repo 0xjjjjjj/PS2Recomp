@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ps2_runtime.h"
+#include "ps2_savestate.h"
 
 #include <array>
 #include <atomic>
@@ -374,6 +375,18 @@ public:
     [[nodiscard]] EeKernelSnapshot snapshot() const;
     void publishSnapshot();
 
+    // Item 39n (halogen savestates): full kernel-state capture. writeState runs
+    // on the executor thread at a quiescent point (no guest function executing);
+    // readState replaces the whole kernel state and must run on the executor
+    // thread after reset() and before run(). std::function payloads (wait
+    // completions, invocation onComplete) are not serializable: they are dropped
+    // and counted in the log.
+    void writeState(ps2x::SavestateWriter &writer) const;
+    bool readState(ps2x::SavestateReader &reader);
+    // Runs `callback` on the executor thread at the next top-of-loop point where
+    // no guest function is executing (halogen item 39n save trigger).
+    void requestQuiescentCallback(std::function<void()> callback);
+
 private:
     struct ScheduledEvent
     {
@@ -478,6 +491,8 @@ private:
     std::atomic<uint64_t> m_nextDeadlineCycle{0};
 
     mutable std::mutex m_snapshotMutex;
+    std::mutex m_quiescentMutex;                                          // item 39n
+    std::function<void()> m_quiescentCallback{};                          // item 39n
     EeKernelSnapshot m_snapshot;
     uint64_t m_snapshotSequence = 0;
 };

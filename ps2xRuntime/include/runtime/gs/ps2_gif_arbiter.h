@@ -1,6 +1,8 @@
 #ifndef PS2_GIF_ARBITER_H
 #define PS2_GIF_ARBITER_H
 
+#include "runtime/ps2_savestate.h"
+
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -38,6 +40,11 @@ public:
     // submit + drain; with nothing queued the packet is processed from `data` (no copy)
     void submitAndDrain(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl = false);
     bool empty() const { return m_queue.empty(); }
+
+    // Item 39n (halogen savestates): queued-but-unprocessed packets. Safe at a
+    // quiescent point (no guest thread submitting or draining).
+    void writeState(ps2x::SavestateWriter &writer) const;
+    bool readState(ps2x::SavestateReader &reader);
 
 private:
     ProcessPacketFn m_processFn;

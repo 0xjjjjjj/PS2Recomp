@@ -1042,4 +1042,25 @@ namespace ps2_stubs
         g_padOverrideEnabled = false;
         g_padOverrideState = PadInputState{};
     }
+    void writePadPortSavestate(ps2x::SavestateWriter &writer)
+    {
+        std::lock_guard<std::mutex> lock(g_padStateMutex);
+        writer.u32(static_cast<uint32_t>(kPadPortCount));
+        for (const PadPortState &port : g_padPorts)
+            writer.pod(port);
+    }
+
+    bool readPadPortSavestate(ps2x::SavestateReader &reader)
+    {
+        std::lock_guard<std::mutex> lock(g_padStateMutex);
+        const uint64_t count = reader.u32();
+        if (count != kPadPortCount || !reader.ok())
+        {
+            return false;
+        }
+        for (PadPortState &port : g_padPorts)
+            reader.pod(port);
+        return reader.ok();
+    }
+
 }

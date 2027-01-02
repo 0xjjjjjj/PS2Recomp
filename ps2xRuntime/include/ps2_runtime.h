@@ -504,6 +504,12 @@ public:
     void setEeSyscallOverride(uint8_t *rdram, uint32_t syscallNumber, uint32_t handler);
     void initializeEeKernelState(uint8_t *rdram);
 
+    // Item 39n (halogen savestates): guest heap bookkeeping, memory-layout
+    // scalars and the EE syscall tables. Exit-handler registrations are PODs
+    // ({function, argument}) and serialize fine; nothing here holds std::function.
+    void writeSavestateExtras(ps2x::SavestateWriter &writer) const;
+    bool readSavestateExtras(ps2x::SavestateReader &reader);
+
     uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
     uint16_t Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);
     uint32_t Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr);

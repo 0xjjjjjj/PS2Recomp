@@ -165,3 +165,42 @@ uint8_t GifArbiter::pathPriority(GifPathId id)
 {
     return static_cast<uint8_t>(id);
 }
+
+// Item 39n (halogen savestates): queued packets (non-empty only if something
+// was submitted re-entrantly while a drain was running).
+void GifArbiter::writeState(ps2x::SavestateWriter &writer) const
+{
+    writer.u32(m_queue.size());
+    for (const auto &pkt : m_queue)
+    {
+        writer.u8(static_cast<uint32_t>(pkt.pathId));
+        writer.u8((pkt.path2DirectHl ? 1u : 0u) | (pkt.path3Image ? 2u : 0u));
+        writer.u32(pkt.data.size());
+        writer.raw(pkt.data.data(), pkt.data.size());
+    }
+}
+
+bool GifArbiter::readState(ps2x::SavestateReader &reader)
+{
+    const uint64_t count = reader.u32();
+    m_queue.clear();
+    for (uint64_t i = 0; i < count && reader.ok(); ++i)
+    {
+        GifArbiterPacket pkt;
+        pkt.pathId = static_cast<GifPathId>(reader.u8());
+        const uint32_t flags = reader.u8();
+        pkt.path2DirectHl = (flags & 1u) != 0;
+        pkt.path3Image = (flags & 2u) != 0;
+        const uint64_t size = reader.u32();
+        pkt.data.resize(static_cast<size_t>(size));
+        if (!pkt.data.empty())
+            reader.raw(pkt.data.data(), pkt.data.size());
+    }
+    if (!reader.ok())
+    {
+        std::fprintf(stderr, "[GifArbiter] savestate: truncated queue (%llu packets)\n",
+                     static_cast<unsigned long long>(count));
+        return false;
+    }
+    return true;
+}

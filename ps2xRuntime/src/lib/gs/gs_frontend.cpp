@@ -2576,3 +2576,108 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
         m_hasPreferredDisplaySource = true;
     }
 }
+
+// ---------------------------------------------------------------------------
+// Item 39n (halogen savestates): guest-visible frontend state. VRAM itself is
+// saved by the host side (raw PS2Memory region); this covers registers, draw
+// state, vertex queue and the preferred-display latch. Debug/presentation
+// history is host-side bookkeeping and is not restored.
+// ---------------------------------------------------------------------------
+static constexpr uint32_t kGSStateVersion = 1;
+
+void GS::writeState(ps2x::SavestateWriter &writer) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+    writer.u32(kGSStateVersion);
+    for (int i = 0; i < 2; ++i)
+        writer.pod(m_ctx[i]);
+    writer.pod(m_prim);
+    writer.pod(m_primRegister);
+    writer.pod(m_prmodeRegister);
+    writer.u8(m_curR);
+    writer.u8(m_curG);
+    writer.u8(m_curB);
+    writer.u8(m_curA);
+    writer.f32(m_curQ);
+    writer.f32(m_curS);
+    writer.f32(m_curT);
+    writer.u16(m_curU);
+    writer.u16(m_curV);
+    writer.u8(m_curFog);
+    writer.u8(m_fogR);
+    writer.u8(m_fogG);
+    writer.u8(m_fogB);
+    writer.u8(m_prmodecont ? 1u : 0u);
+    writer.u8(m_pabe ? 1u : 0u);
+    writer.u64(m_scanmsk);
+    writer.u64(m_dimx);
+    writer.u64(m_dthe);
+    writer.u64(m_colclamp);
+    writer.pod(m_texa);
+    writer.pod(m_texclut);
+    writer.pod(m_bitbltbuf);
+    writer.pod(m_trxpos);
+    writer.pod(m_trxreg);
+    writer.u32(m_trxdir);
+    for (int i = 0; i < kMaxVerts; ++i)
+        writer.pod(m_vtxQueue[i]);
+    writer.i32(m_vtxCount);
+    writer.i32(m_vtxIndex);
+    writer.pod(m_preferredDisplaySourceFrame);
+    writer.u32(m_preferredDisplayDestFbp);
+    writer.u8(m_hasPreferredDisplaySource ? 1u : 0u);
+}
+
+bool GS::readState(ps2x::SavestateReader &reader)
+{
+    const uint32_t version = static_cast<uint32_t>(reader.u32());
+    if (version != kGSStateVersion)
+    {
+        std::cerr << "[GS] savestate: unsupported version " << version << "\n";
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+    for (int i = 0; i < 2; ++i)
+        reader.pod(m_ctx[i]);
+    reader.pod(m_prim);
+    reader.pod(m_primRegister);
+    reader.pod(m_prmodeRegister);
+    m_curR = static_cast<uint8_t>(reader.u8());
+    m_curG = static_cast<uint8_t>(reader.u8());
+    m_curB = static_cast<uint8_t>(reader.u8());
+    m_curA = static_cast<uint8_t>(reader.u8());
+    m_curQ = reader.f32();
+    m_curS = reader.f32();
+    m_curT = reader.f32();
+    m_curU = static_cast<uint16_t>(reader.u16());
+    m_curV = static_cast<uint16_t>(reader.u16());
+    m_curFog = static_cast<uint8_t>(reader.u8());
+    m_fogR = static_cast<uint8_t>(reader.u8());
+    m_fogG = static_cast<uint8_t>(reader.u8());
+    m_fogB = static_cast<uint8_t>(reader.u8());
+    m_prmodecont = reader.u8() != 0;
+    m_pabe = reader.u8() != 0;
+    m_scanmsk = reader.u64();
+    m_dimx = reader.u64();
+    m_dthe = reader.u64();
+    m_colclamp = reader.u64();
+    reader.pod(m_texa);
+    reader.pod(m_texclut);
+    reader.pod(m_bitbltbuf);
+    reader.pod(m_trxpos);
+    reader.pod(m_trxreg);
+    m_trxdir = static_cast<uint32_t>(reader.u32());
+    for (int i = 0; i < kMaxVerts; ++i)
+        reader.pod(m_vtxQueue[i]);
+    m_vtxCount = reader.i32();
+    m_vtxIndex = reader.i32();
+    reader.pod(m_preferredDisplaySourceFrame);
+    m_preferredDisplayDestFbp = static_cast<uint32_t>(reader.u32());
+    m_hasPreferredDisplaySource = reader.u8() != 0;
+    if (!reader.ok())
+    {
+        std::cerr << "[GS] savestate: truncated section\n";
+        return false;
+    }
+    return true;
+}

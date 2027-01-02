@@ -451,6 +451,26 @@ void EeScheduler::run()
             r4bLastUs = r4aUs;
         }
         processPendingEvents();
+        if (m_quiescentCallback) // item 39n: halogen savestate save point
+        {
+            std::function<void()> quiescent;
+            {
+                std::lock_guard<std::mutex> lock(m_quiescentMutex);
+                quiescent = std::move(m_quiescentCallback);
+                m_quiescentCallback = nullptr;
+            }
+            if (quiescent)
+            {
+                try
+                {
+                    quiescent();
+                }
+                catch (const std::exception &e)
+                {
+                    std::cerr << "[EeScheduler] quiescent callback threw: " << e.what() << std::endl;
+                }
+            }
+        }
         if (r3kVblankHostPaced() && r3kRunPrints < 20 && (++r3kRunPrints % 4) == 0)
             std::cerr << "[tmp] r3k LOOP cur=" << m_currentThreadId
                       << " cyc=" << m_eeCycle << std::endl;
@@ -2941,4 +2961,506 @@ void EeScheduler::publishIdleDebugContext()
     {
         publishDebugContext(selected->activeContext());
     }
+}
+
+// ---------------------------------------------------------------------------
+// Item 39n (halogen savestates): full kernel-state capture and restore.
+// ---------------------------------------------------------------------------
+
+void EeScheduler::requestQuiescentCallback(std::function<void()> callback)
+{
+    std::lock_guard<std::mutex> lock(m_quiescentMutex);
+    m_quiescentCallback = std::move(callback);
+}
+
+namespace
+{
+    void writeWaitPayload(ps2x::SavestateWriter &writer, const EeWaitState &wait)
+    {
+        writer.u8(static_cast<uint32_t>(wait.reason));
+        switch (wait.reason)
+        {
+        case EeWaitReason::Semaphore:
+            if (const auto *p = std::get_if<EeSemaphoreWait>(&wait.payload))
+                writer.i32(p->id);
+            else
+                writer.i32(0);
+            break;
+        case EeWaitReason::EventFlag:
+            if (const auto *p = std::get_if<EeEventFlagWait>(&wait.payload))
+            {
+                writer.i32(p->id);
+                writer.u32(p->bits);
+                writer.u32(p->mode);
+                writer.u32(p->resultAddress);
+            }
+            else
+            {
+                writer.i32(0);
+                writer.u32(0);
+                writer.u32(0);
+                writer.u32(0);
+            }
+            break;
+        case EeWaitReason::VSync:
+            if (const auto *p = std::get_if<EeVSyncWait>(&wait.payload))
+            {
+                writer.u64(p->afterTick);
+                writer.i32(p->fixedResult);
+            }
+            else
+            {
+                writer.u64(0);
+                writer.i32(-1);
+            }
+            break;
+        case EeWaitReason::External:
+            if (const auto *p = std::get_if<EeExternalWait>(&wait.payload))
+            {
+                writer.u32(p->type);
+                writer.u64(p->token);
+            }
+            else
+            {
+                writer.u32(0);
+                writer.u64(0);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    EeWaitState readWaitPayload(ps2x::SavestateReader &reader)
+    {
+        EeWaitState wait{};
+        wait.reason = static_cast<EeWaitReason>(reader.u8());
+        switch (wait.reason)
+        {
+        case EeWaitReason::Semaphore:
+            wait.payload = EeSemaphoreWait{static_cast<int>(reader.i32())};
+            break;
+        case EeWaitReason::EventFlag:
+        {
+            EeEventFlagWait flag{};
+            flag.id = reader.i32();
+            flag.bits = static_cast<uint32_t>(reader.u32());
+            flag.mode = static_cast<uint32_t>(reader.u32());
+            flag.resultAddress = static_cast<uint32_t>(reader.u32());
+            wait.payload = flag;
+            break;
+        }
+        case EeWaitReason::VSync:
+        {
+            EeVSyncWait vsync{};
+            vsync.afterTick = reader.u64();
+            vsync.fixedResult = reader.i32();
+            wait.payload = vsync;
+            break;
+        }
+        case EeWaitReason::External:
+        {
+            EeExternalWait external{};
+            external.type = static_cast<uint32_t>(reader.u32());
+            external.token = reader.u64();
+            wait.payload = external;
+            break;
+        }
+        default:
+            break;
+        }
+        return wait;
+    }
+
+    void writeInvocation(ps2x::SavestateWriter &writer, const GuestInvocation &invocation)
+    {
+        writer.u8(static_cast<uint32_t>(invocation.kind));
+        writer.u64(invocation.sequence);
+        writer.u64(invocation.tag);
+        writer.pod(invocation.context);
+    }
+
+    GuestInvocation readInvocation(ps2x::SavestateReader &reader)
+    {
+        GuestInvocation invocation{};
+        invocation.kind = static_cast<GuestInvocationKind>(reader.u8());
+        invocation.sequence = reader.u64();
+        invocation.tag = reader.u64();
+        reader.pod(invocation.context);
+        return invocation;
+    }
+
+    void writeIntList(ps2x::SavestateWriter &writer, const std::deque<int> &ids)
+    {
+        writer.u32(ids.size());
+        for (const int id : ids)
+            writer.i32(id);
+    }
+
+    std::deque<int> readIntList(ps2x::SavestateReader &reader)
+    {
+        std::deque<int> ids;
+        const uint64_t count = reader.u32();
+        for (uint64_t i = 0; i < count && reader.ok(); ++i)
+            ids.push_back(reader.i32());
+        return ids;
+    }
+} // namespace
+
+void EeScheduler::writeState(ps2x::SavestateWriter &writer) const
+{
+    writer.u32(1); // format version
+    writer.u64(m_eeCycle);
+    writer.u64(m_iopPendingEeCycles);
+    writer.u64(m_sliceEndCycle);
+    writer.u32(m_cycleRateQ16);
+    writer.u32(m_cycleRateAcc);
+    writer.u64(m_vsyncTick);
+    writer.u64(m_eventSequence);
+    writer.u64(m_invocationSequence);
+    writer.u32(m_vsyncFlagAddress);
+    writer.u32(m_vsyncTickAddress);
+    writer.u32(m_gsVSyncCallback);
+    writer.u32(m_gsVSyncCallbackGp);
+    writer.u32(m_gsVSyncCallbackSp);
+    writer.u32(m_pendingEeTimerInterrupts);
+    writer.u32(m_enabledIntcMask);
+    writer.u32(m_enabledDmacMask);
+    writer.i32(m_nextThreadId);
+    writer.i32(m_nextInvocationThreadId);
+    writer.i32(m_nextSemaphoreId);
+    writer.i32(m_nextEventFlagId);
+    writer.i32(m_nextAlarmId);
+    writer.i32(m_nextIntcHandlerId);
+    writer.i32(m_nextDmacHandlerId);
+    writer.i32(m_intcHeadOrder);
+    writer.i32(m_intcTailOrder);
+    writer.i32(m_dmacHeadOrder);
+    writer.i32(m_dmacTailOrder);
+    writer.i32(m_currentThreadId);
+    writer.u8(m_rescheduleRequested ? 1u : 0u);
+    writer.u8(m_timeSliceExpired ? 1u : 0u);
+
+    writer.u32(kPriorityCount);
+    for (const auto &queue : m_readyQueues)
+        writeIntList(writer, queue);
+
+    writer.u32(m_threads.size());
+    for (const auto &[id, thread] : m_threads)
+    {
+        writer.i32(thread.id);
+        writer.u8(static_cast<uint32_t>(thread.status));
+        writer.i32(thread.initialPriority);
+        writer.i32(thread.currentPriority);
+        writer.u32(thread.entry);
+        writer.u32(thread.stack);
+        writer.u32(thread.stackSize);
+        writer.u32(thread.gp);
+        writer.u32(thread.attr);
+        writer.u32(thread.option);
+        writer.u32(thread.arg);
+        writer.i32(thread.suspendCount);
+        writer.u32(thread.wakeupCount);
+        writer.u8(thread.ownsStack ? 1u : 0u);
+        writer.u32(thread.tlsBase);
+        writer.pod(thread.context);
+        writeWaitPayload(writer, thread.wait);
+        writer.u8(thread.wait.completion ? 1u : 0u); // dropped: not serializable
+        writer.u8(thread.resumeCompletion ? 1u : 0u);
+        writer.u32(thread.invocations.size());
+        for (const auto &invocation : thread.invocations)
+            writeInvocation(writer, invocation);
+    }
+
+
+    writer.u32(m_semaphores.size());
+    for (const auto &[id, semaphore] : m_semaphores)
+    {
+        writer.i32(semaphore.id);
+        writer.i32(semaphore.count);
+        writer.i32(semaphore.maxCount);
+        writer.i32(semaphore.initCount);
+        writer.u32(semaphore.attr);
+        writer.u32(semaphore.option);
+        writeIntList(writer, semaphore.waiters);
+    }
+
+    writer.u32(m_eventFlags.size());
+    for (const auto &[id, flag] : m_eventFlags)
+    {
+        writer.i32(flag.id);
+        writer.u32(flag.attr);
+        writer.u32(flag.option);
+        writer.u32(flag.initBits);
+        writer.u32(flag.bits);
+        writeIntList(writer, flag.waiters);
+    }
+
+    writer.u32(m_alarms.size());
+    for (const auto &[id, alarm] : m_alarms)
+    {
+        writer.i32(alarm.id);
+        writer.u16(alarm.ticks);
+        writer.u32(alarm.handler);
+        writer.u32(alarm.argument);
+        writer.u32(alarm.gp);
+        writer.u32(alarm.sp);
+    }
+
+    const auto writeHandlers = [&writer](const std::unordered_map<int, EeIrqHandler> &handlers)
+    {
+        writer.u32(handlers.size());
+        for (const auto &[id, handler] : handlers)
+        {
+            writer.i32(handler.id);
+            writer.u32(handler.cause);
+            writer.u32(handler.handler);
+            writer.u32(handler.argument);
+            writer.u32(handler.gp);
+            writer.u32(handler.sp);
+            writer.u8(handler.enabled ? 1u : 0u);
+            writer.i32(handler.order);
+        }
+    };
+    writeHandlers(m_intcHandlers);
+    writeHandlers(m_dmacHandlers);
+
+    {
+        std::lock_guard<std::mutex> lock(m_eventMutex);
+        writer.u32(m_deadlines.size());
+        for (const auto &scheduled : m_deadlines)
+        {
+            writer.u64(scheduled.deadlineCycle);
+            writer.u8(static_cast<uint32_t>(scheduled.event.type));
+            writer.u32(scheduled.event.id);
+            writer.u64(scheduled.event.value);
+            writer.u64(scheduled.sequence);
+        }
+        writer.u32(m_events.size());
+        for (const auto &event : m_events)
+        {
+            writer.u8(static_cast<uint32_t>(event.type));
+            writer.u32(event.id);
+            writer.u64(event.value);
+        }
+        writer.u32(m_pendingInvocations.size());
+        for (const auto &invocation : m_pendingInvocations)
+            writeInvocation(writer, invocation);
+        writer.u32(m_invocationStackTops.size());
+        for (const auto &[key, value] : m_invocationStackTops)
+        {
+            writer.u64(key);
+            writer.u32(value);
+        }
+        writer.u64(m_nextDeadlineCycle.load(std::memory_order_relaxed));
+    }
+}
+
+bool EeScheduler::readState(ps2x::SavestateReader &reader)
+{
+    assertExecutor();
+    const uint64_t version = reader.u32();
+    if (version != 1u || !reader.ok())
+    {
+        std::cerr << "[EeScheduler] savestate: bad kernel version " << version << std::endl;
+        return false;
+    }
+    m_eeCycle = reader.u64();
+    m_iopPendingEeCycles = reader.u64();
+    m_sliceEndCycle = reader.u64();
+    m_cycleRateQ16 = static_cast<uint32_t>(reader.u32());
+    m_cycleRateAcc = static_cast<uint32_t>(reader.u32());
+    m_vsyncTick = reader.u64();
+    m_eventSequence = reader.u64();
+    m_invocationSequence = reader.u64();
+    m_vsyncFlagAddress = static_cast<uint32_t>(reader.u32());
+    m_vsyncTickAddress = static_cast<uint32_t>(reader.u32());
+    m_gsVSyncCallback = static_cast<uint32_t>(reader.u32());
+    m_gsVSyncCallbackGp = static_cast<uint32_t>(reader.u32());
+    m_gsVSyncCallbackSp = static_cast<uint32_t>(reader.u32());
+    m_pendingEeTimerInterrupts = static_cast<uint32_t>(reader.u32());
+    m_enabledIntcMask = static_cast<uint32_t>(reader.u32());
+    m_enabledDmacMask = static_cast<uint32_t>(reader.u32());
+    m_nextThreadId = reader.i32();
+    m_nextInvocationThreadId = reader.i32();
+    m_nextSemaphoreId = reader.i32();
+    m_nextEventFlagId = reader.i32();
+    m_nextAlarmId = reader.i32();
+    m_nextIntcHandlerId = reader.i32();
+    m_nextDmacHandlerId = reader.i32();
+    m_intcHeadOrder = reader.i32();
+    m_intcTailOrder = reader.i32();
+    m_dmacHeadOrder = reader.i32();
+    m_dmacTailOrder = reader.i32();
+    m_currentThreadId = reader.i32();
+    m_rescheduleRequested = reader.u8() != 0u;
+    m_timeSliceExpired = reader.u8() != 0u;
+
+    m_readyQueues = {};
+    const uint64_t priorities = reader.u32();
+    for (uint64_t i = 0; i < priorities && i < kPriorityCount && reader.ok(); ++i)
+        m_readyQueues[i] = readIntList(reader);
+
+    m_threads.clear();
+    const uint64_t threadCount = reader.u32();
+    int droppedFunctions = 0;
+    for (uint64_t i = 0; i < threadCount && reader.ok(); ++i)
+    {
+        GuestThread thread{};
+        thread.id = reader.i32();
+        thread.status = static_cast<EeThreadStatus>(reader.u8());
+        thread.initialPriority = reader.i32();
+        thread.currentPriority = reader.i32();
+        thread.entry = static_cast<uint32_t>(reader.u32());
+        thread.stack = static_cast<uint32_t>(reader.u32());
+        thread.stackSize = static_cast<uint32_t>(reader.u32());
+        thread.gp = static_cast<uint32_t>(reader.u32());
+        thread.attr = static_cast<uint32_t>(reader.u32());
+        thread.option = static_cast<uint32_t>(reader.u32());
+        thread.arg = static_cast<uint32_t>(reader.u32());
+        thread.suspendCount = reader.i32();
+        thread.wakeupCount = static_cast<uint32_t>(reader.u32());
+        thread.ownsStack = reader.u8() != 0u;
+        thread.tlsBase = static_cast<uint32_t>(reader.u32());
+        reader.pod(thread.context);
+        thread.wait = readWaitPayload(reader);
+        if (reader.u8() != 0u)
+            ++droppedFunctions; // wait completion: dropped
+        if (reader.u8() != 0u)
+            ++droppedFunctions; // resumeCompletion: dropped
+        const uint64_t invocationCount = reader.u32();
+        for (uint64_t k = 0; k < invocationCount && reader.ok(); ++k)
+        {
+            GuestInvocation invocation = readInvocation(reader);
+            if (invocation.onComplete)
+                ++droppedFunctions;
+            thread.invocations.push_back(std::move(invocation));
+        }
+        m_threads[thread.id] = std::move(thread);
+    }
+
+    m_semaphores.clear();
+    const uint64_t semaphoreCount = reader.u32();
+    for (uint64_t i = 0; i < semaphoreCount && reader.ok(); ++i)
+    {
+        EeSemaphore semaphore{};
+        semaphore.id = reader.i32();
+        semaphore.count = reader.i32();
+        semaphore.maxCount = reader.i32();
+        semaphore.initCount = reader.i32();
+        semaphore.attr = static_cast<uint32_t>(reader.u32());
+        semaphore.option = static_cast<uint32_t>(reader.u32());
+        semaphore.waiters = readIntList(reader);
+        m_semaphores[semaphore.id] = std::move(semaphore);
+    }
+
+    m_eventFlags.clear();
+    const uint64_t eventFlagCount = reader.u32();
+    for (uint64_t i = 0; i < eventFlagCount && reader.ok(); ++i)
+    {
+        EeEventFlag flag{};
+        flag.id = reader.i32();
+        flag.attr = static_cast<uint32_t>(reader.u32());
+        flag.option = static_cast<uint32_t>(reader.u32());
+        flag.initBits = static_cast<uint32_t>(reader.u32());
+        flag.bits = static_cast<uint32_t>(reader.u32());
+        flag.waiters = readIntList(reader);
+        m_eventFlags[flag.id] = std::move(flag);
+    }
+
+    m_alarms.clear();
+    const uint64_t alarmCount = reader.u32();
+    for (uint64_t i = 0; i < alarmCount && reader.ok(); ++i)
+    {
+        EeAlarm alarm{};
+        alarm.id = reader.i32();
+        alarm.ticks = static_cast<uint16_t>(reader.u16());
+        alarm.handler = static_cast<uint32_t>(reader.u32());
+        alarm.argument = static_cast<uint32_t>(reader.u32());
+        alarm.gp = static_cast<uint32_t>(reader.u32());
+        alarm.sp = static_cast<uint32_t>(reader.u32());
+        m_alarms[alarm.id] = std::move(alarm);
+    }
+
+    const auto readHandlers = [this, &reader](std::unordered_map<int, EeIrqHandler> &handlers)
+    {
+        handlers.clear();
+        const uint64_t count = reader.u32();
+        for (uint64_t i = 0; i < count && reader.ok(); ++i)
+        {
+            EeIrqHandler handler{};
+            handler.id = reader.i32();
+            handler.cause = static_cast<uint32_t>(reader.u32());
+            handler.handler = static_cast<uint32_t>(reader.u32());
+            handler.argument = static_cast<uint32_t>(reader.u32());
+            handler.gp = static_cast<uint32_t>(reader.u32());
+            handler.sp = static_cast<uint32_t>(reader.u32());
+            handler.enabled = reader.u8() != 0u;
+            handler.order = reader.i32();
+            handlers[handler.id] = std::move(handler);
+        }
+    };
+    readHandlers(m_intcHandlers);
+    readHandlers(m_dmacHandlers);
+
+    {
+        std::lock_guard<std::mutex> lock(m_eventMutex);
+        m_events.clear();
+        m_pendingInvocations.clear();
+        m_invocationStackTops.clear();
+        m_deadlines.clear();
+        // Host deadlines from the saving process are meaningless here: re-anchor
+        // every event to now plus its remaining guest-cycle distance (nominal
+        // EE clock). Late vblanks re-anchor themselves in processDueDeadlines.
+        const auto now = std::chrono::steady_clock::now();
+        const uint64_t deadlineCount = reader.u32();
+        for (uint64_t i = 0; i < deadlineCount && reader.ok(); ++i)
+        {
+            ScheduledEvent scheduled{};
+            scheduled.deadlineCycle = reader.u64();
+            scheduled.event.type = static_cast<EeEventType>(reader.u8());
+            scheduled.event.id = static_cast<uint32_t>(reader.u32());
+            scheduled.event.value = reader.u64();
+            scheduled.sequence = reader.u64();
+            const uint64_t delta = scheduled.deadlineCycle > m_eeCycle ? scheduled.deadlineCycle - m_eeCycle : 0u;
+            // ~ns at the nominal EE clock (1e9 / 294912000 ~= 1000/295), clamped to 200 ms.
+            uint64_t hostNs = delta * 1000ull / 295ull;
+            if (hostNs > 200000000ull)
+                hostNs = 200000000ull;
+            scheduled.hostDeadline = now + std::chrono::nanoseconds(static_cast<long long>(hostNs));
+            m_deadlines.push_back(std::move(scheduled));
+        }
+        const uint64_t eventCount = reader.u32();
+        for (uint64_t i = 0; i < eventCount && reader.ok(); ++i)
+        {
+            EeEvent event{};
+            event.type = static_cast<EeEventType>(reader.u8());
+            event.id = static_cast<uint32_t>(reader.u32());
+            event.value = reader.u64();
+            m_events.push_back(event);
+        }
+        const uint64_t invocationCount = reader.u32();
+        for (uint64_t i = 0; i < invocationCount && reader.ok(); ++i)
+            m_pendingInvocations.push_back(readInvocation(reader));
+        const uint64_t stackTopCount = reader.u32();
+        for (uint64_t i = 0; i < stackTopCount && reader.ok(); ++i)
+            m_invocationStackTops[reader.u64()] = static_cast<uint32_t>(reader.u32());
+        m_nextDeadlineCycle.store(reader.u64(), std::memory_order_relaxed);
+    }
+    updateNextDeadline();
+    m_insideInterrupt = false;
+    m_debugPublishCountdown = 0u;
+
+    if (droppedFunctions > 0)
+        std::cerr << "[EeScheduler] savestate: dropped " << droppedFunctions
+                  << " non-serializable completion callbacks" << std::endl;
+    if (!reader.ok())
+    {
+        std::cerr << "[EeScheduler] savestate: kernel state truncated" << std::endl;
+        return false;
+    }
+    std::cerr << "[EeScheduler] savestate: restored " << m_threads.size() << " threads, "
+              << m_semaphores.size() << " semas, " << m_eventFlags.size() << " event flags, eeCycle="
+              << m_eeCycle << " vsyncTick=" << m_vsyncTick << std::endl;
+    return true;
 }

@@ -13,6 +13,7 @@
 #include "Kernel/Stubs/Audio.h"
 #include "Kernel/Stubs/GS.h"
 #include "Kernel/Stubs/MPEG.h"
+#include "Kernel/Stubs/Pad.h"
 #include "ps2_host_backend.h"
 #include "ps2_iop_host.h"
 #include "ps2_audio_stream.h"
@@ -2551,6 +2552,138 @@ uint32_t PS2Runtime::guestHeapHardLimit() const
 bool PS2Runtime::hasGuestMemoryLayoutOverride() const
 {
     return m_guestMemoryLayoutOverride;
+}
+
+// Item 39n (halogen savestates): host-side bookkeeping the guest's own state
+// (RDRAM) does not carry: heap block list, layout scalars, syscall tables.
+void PS2Runtime::writeSavestateExtras(ps2x::SavestateWriter &writer) const
+{
+    writer.u32(2); // format version (2: libpad port state)
+    {
+        std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+        writer.u32(m_guestHeapBlocks.size());
+        for (const auto &block : m_guestHeapBlocks)
+        {
+            writer.u32(block.addr);
+            writer.u32(block.size);
+            writer.u8(block.free ? 1u : 0u);
+        }
+        writer.u32(m_guestHeapBase);
+        writer.u32(m_guestHeapEnd);
+        writer.u32(m_guestHeapLimit);
+        writer.u32(m_guestHeapSuggestedBase);
+        writer.u8(m_guestHeapConfigured ? 1u : 0u);
+        writer.u32(m_guestHeapHardLimit);
+        writer.u8(m_guestMemoryLayoutOverride ? 1u : 0u);
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+        writer.u32(m_asyncCallbackStackFloor);
+        writer.u32(m_asyncCallbackStackTop);
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_eeKernelStateMutex);
+        writer.u32(m_eeSyscallOverrides.size());
+        for (const auto &[syscallNumber, handler] : m_eeSyscallOverrides)
+        {
+            writer.u32(syscallNumber);
+            writer.u32(handler);
+        }
+        writer.u32(m_eeSyscallMirrorAddresses.size());
+        for (const uint32_t address : m_eeSyscallMirrorAddresses)
+            writer.u32(address);
+        writer.u32(m_eeExitHandlers.size());
+        for (const auto &[threadId, handlers] : m_eeExitHandlers)
+        {
+            writer.i32(threadId);
+            writer.u32(handlers.size());
+            for (const auto &handler : handlers)
+            {
+                writer.u32(handler.function);
+                writer.u32(handler.argument);
+            }
+        }
+    }
+    // Item 39n: libpad port state lives in the stub layer, not the runtime.
+    ps2_stubs::writePadPortSavestate(writer);
+}
+
+bool PS2Runtime::readSavestateExtras(ps2x::SavestateReader &reader)
+{
+    const uint64_t version = reader.u32();
+    if (version < 1u || version > 2u || !reader.ok())
+    {
+        std::cerr << "[PS2Runtime] savestate: bad extras version " << version << std::endl;
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+        m_guestHeapBlocks.clear();
+        const uint64_t blockCount = reader.u32();
+        for (uint64_t i = 0; i < blockCount && reader.ok(); ++i)
+        {
+            GuestHeapBlock block{};
+            block.addr = static_cast<uint32_t>(reader.u32());
+            block.size = static_cast<uint32_t>(reader.u32());
+            block.free = reader.u8() != 0u;
+            m_guestHeapBlocks.push_back(block);
+        }
+        m_guestHeapBase = static_cast<uint32_t>(reader.u32());
+        m_guestHeapEnd = static_cast<uint32_t>(reader.u32());
+        m_guestHeapLimit = static_cast<uint32_t>(reader.u32());
+        m_guestHeapSuggestedBase = static_cast<uint32_t>(reader.u32());
+        m_guestHeapConfigured = reader.u8() != 0u;
+        m_guestHeapHardLimit = static_cast<uint32_t>(reader.u32());
+        m_guestMemoryLayoutOverride = reader.u8() != 0u;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+        m_asyncCallbackStackFloor = static_cast<uint32_t>(reader.u32());
+        m_asyncCallbackStackTop = static_cast<uint32_t>(reader.u32());
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_eeKernelStateMutex);
+        m_eeSyscallOverrides.clear();
+        const uint64_t overrideCount = reader.u32();
+        for (uint64_t i = 0; i < overrideCount && reader.ok(); ++i)
+            m_eeSyscallOverrides[static_cast<uint32_t>(reader.u32())] =
+                static_cast<uint32_t>(reader.u32());
+        m_eeSyscallMirrorAddresses.clear();
+        const uint64_t mirrorCount = reader.u32();
+        for (uint64_t i = 0; i < mirrorCount && reader.ok(); ++i)
+            m_eeSyscallMirrorAddresses.insert(static_cast<uint32_t>(reader.u32()));
+        m_eeExitHandlers.clear();
+        const uint64_t handlerThreads = reader.u32();
+        for (uint64_t i = 0; i < handlerThreads && reader.ok(); ++i)
+        {
+            const int threadId = reader.i32();
+            const uint64_t handlerCount = reader.u32();
+            auto &handlers = m_eeExitHandlers[threadId];
+            handlers.clear();
+            for (uint64_t k = 0; k < handlerCount && reader.ok(); ++k)
+            {
+                EeExitHandlerRegistration handler{};
+                handler.function = static_cast<uint32_t>(reader.u32());
+                handler.argument = static_cast<uint32_t>(reader.u32());
+                handlers.push_back(handler);
+            }
+        }
+    }
+    if (version >= 2u)
+    {
+        // Item 39n: restore libpad ports (a load run never runs scePadPortOpen).
+        if (!ps2_stubs::readPadPortSavestate(reader))
+        {
+            std::cerr << "[PS2Runtime] savestate: pad port state invalid" << std::endl;
+            return false;
+        }
+    }
+    if (!reader.ok())
+    {
+        std::cerr << "[PS2Runtime] savestate: extras truncated" << std::endl;
+        return false;
+    }
+    return true;
 }
 
 uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)

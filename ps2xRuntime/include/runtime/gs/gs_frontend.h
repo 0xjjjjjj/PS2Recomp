@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "runtime/gs/gs_backend.h"
+#include "runtime/ps2_savestate.h"
 
 struct GSDebugSnapshot
 {
@@ -172,6 +173,10 @@ public:
     uint32_t consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes);
 
     void refreshDisplaySnapshot();
+
+    // Item 39n (halogen savestates): the frontend's guest-visible draw state.
+    void writeState(ps2x::SavestateWriter &writer) const;
+    bool readState(ps2x::SavestateReader &reader);
 
     void WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value);
     uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const;

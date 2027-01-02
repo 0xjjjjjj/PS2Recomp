@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ps2_stubs.h"
+#include "runtime/ps2_savestate.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -87,4 +88,9 @@ namespace ps2_stubs
     PadDebugSnapshot getPadDebugSnapshot();
     void setPadOverrideState(uint16_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry);
     void clearPadOverrideState();
+    // Item 39n (halogen): libpad port state for savestate round-trips. A load run
+    // never executes boot-time scePadPortOpen, so the ports must come from the file.
+    void writePadPortSavestate(ps2x::SavestateWriter &writer);
+    bool readPadPortSavestate(ps2x::SavestateReader &reader);
+
 }
